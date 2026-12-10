@@ -28,10 +28,16 @@ namespace Spacewalk
         private string localIpCached = "127.0.0.1";
         private readonly string localInstanceId = Guid.NewGuid().ToString("N").Substring(0, 8);
         private HashSet<string> localIpSet = new HashSet<string> { "127.0.0.1" };
+        private List<IPEndPoint> broadcastEndPoints = new List<IPEndPoint>();
+        private volatile string currentHostBeaconPayload = "";
         private IPEndPoint hostEndPoint;
         private float lastBeaconTime;
+        private float lastProbeTime;
         private float lastClientHeartbeat;
         private float lastHostPacketTime;
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private AndroidJavaObject androidMulticastLock;
+#endif
 
         private readonly Dictionary<string, IPEndPoint> connectedClients = new Dictionary<string, IPEndPoint>();
         private readonly Dictionary<string, float> clientLastSeen = new Dictionary<string, float>();
@@ -108,10 +114,121 @@ namespace Spacewalk
             return fallback ?? "127.0.0.1";
         }
 
+        private void Awake()
+        {
+            Application.runInBackground = true;
+        }
+
+        public static List<IPEndPoint> GetAllBroadcastEndPoints(int port)
+        {
+            var results = new List<IPEndPoint>();
+            var seen = new HashSet<string>();
+            try
+            {
+                foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    foreach (UnicastIPAddressInformation ip in ni.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ip.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        string ipStr = ip.Address.ToString();
+                        if (ipStr.StartsWith("169.254.")) continue;
+
+                        IPAddress mask = ip.IPv4Mask;
+                        if (mask == null) continue;
+                        byte[] ipBytes = ip.Address.GetAddressBytes();
+                        byte[] maskBytes = mask.GetAddressBytes();
+                        if (ipBytes.Length != 4 || maskBytes.Length != 4) continue;
+
+                        byte[] bcastBytes = new byte[4];
+                        for (int i = 0; i < 4; i++)
+                        {
+                            bcastBytes[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
+                        }
+                        var bcastAddr = new IPAddress(bcastBytes);
+                        string key = bcastAddr.ToString();
+                        if (seen.Add(key))
+                        {
+                            results.Add(new IPEndPoint(bcastAddr, port));
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            if (seen.Add("255.255.255.255"))
+            {
+                results.Add(new IPEndPoint(IPAddress.Broadcast, port));
+            }
+            return results;
+        }
+
+        private static void SuppressUdpConnReset(UdpClient client)
+        {
+            if (client == null) return;
+            try
+            {
+                const int SIO_UDP_CONNRESET = -1744830452;
+                client.Client.IOControl((IOControlCode)SIO_UDP_CONNRESET, new byte[] { 0, 0, 0, 0 }, null);
+            }
+            catch { }
+        }
+
+        private void AcquireAndroidMulticastLock()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (androidMulticastLock != null) return;
+            try
+            {
+                using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                using (var context = activity.Call<AndroidJavaObject>("getApplicationContext"))
+                using (var wifiManager = context.Call<AndroidJavaObject>("getSystemService", "wifi"))
+                {
+                    if (wifiManager != null)
+                    {
+                        androidMulticastLock = wifiManager.Call<AndroidJavaObject>("createMulticastLock", "SpacewalkLanDiscovery");
+                        androidMulticastLock.Call("setReferenceCounted", false);
+                        androidMulticastLock.Call("acquire");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Debug.LogWarning($"[LanSpacewalkNetwork] Android MulticastLock warning: {ex.Message}");
+            }
+#endif
+        }
+
+        private void ReleaseAndroidMulticastLock()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (androidMulticastLock == null) return;
+            try
+            {
+                if (androidMulticastLock.Call<bool>("isHeld"))
+                {
+                    androidMulticastLock.Call("release");
+                }
+                androidMulticastLock.Dispose();
+            }
+            catch { }
+            androidMulticastLock = null;
+#endif
+        }
+
         private void RefreshLocalIpCache()
         {
             localIpCached = GetLocalIPv4();
             localIpSet = GetAllLocalIPv4s();
+            broadcastEndPoints = GetAllBroadcastEndPoints(SpacewalkConstants.LanDiscoveryPort);
+        }
+
+        private string BuildHostBeaconPayload()
+        {
+            int players = 1 + connectedClients.Count;
+            return $"SW_BEACON|{hostRoomName}|{hostColorHex}|{SpacewalkConstants.LanGamePort}|{players}|{localInstanceId}";
         }
 
         public void StartHost(string roomName)
@@ -128,15 +245,26 @@ namespace Spacewalk
 
             try
             {
-                gameSocket = new UdpClient(SpacewalkConstants.LanGamePort);
+                AcquireAndroidMulticastLock();
+                gameSocket = new UdpClient();
+                gameSocket.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                gameSocket.Client.Bind(new IPEndPoint(IPAddress.Any, SpacewalkConstants.LanGamePort));
                 gameSocket.EnableBroadcast = true;
+                SuppressUdpConnReset(gameSocket);
                 running = true;
                 IsHost = true;
                 IsConnected = true;
                 lastBeaconTime = -10f;
+                currentHostBeaconPayload = BuildHostBeaconPayload();
 
                 receiveThread = new Thread(ReceiveLoop) { IsBackground = true };
                 receiveThread.Start();
+
+                // Ensure discovery socket is listening so we can answer unicast SW_PROBE requests immediately
+                if (!discovering)
+                {
+                    StartDiscovery();
+                }
 
                 StatusText = $"Hosting {hostRoomName} {localIpCached}";
             }
@@ -151,13 +279,16 @@ namespace Spacewalk
         {
             RefreshLocalIpCache();
             StopDiscovery();
+            AcquireAndroidMulticastLock();
             try
             {
                 discoveryClient = new UdpClient();
                 discoveryClient.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 discoveryClient.Client.Bind(new IPEndPoint(IPAddress.Any, SpacewalkConstants.LanDiscoveryPort));
                 discoveryClient.EnableBroadcast = true;
+                SuppressUdpConnReset(discoveryClient);
                 discovering = true;
+                lastProbeTime = -10f;
 
                 discoveryThread = new Thread(DiscoveryLoop) { IsBackground = true };
                 discoveryThread.Start();
@@ -213,6 +344,7 @@ namespace Spacewalk
 
                 hostEndPoint = new IPEndPoint(ip, port > 0 ? port : SpacewalkConstants.LanGamePort);
                 gameSocket = new UdpClient(0);
+                SuppressUdpConnReset(gameSocket);
                 running = true;
                 IsHost = false;
                 IsConnected = true;
@@ -242,6 +374,7 @@ namespace Spacewalk
             running = false;
             IsConnected = false;
             IsHost = false;
+            currentHostBeaconPayload = "";
             connectedClients.Clear();
             clientLastSeen.Clear();
             hostEndPoint = null;
@@ -286,13 +419,24 @@ namespace Spacewalk
         {
             float now = Time.realtimeSinceStartup;
 
-            // Broadcast LAN discovery beacon with bot callsign, color, and instance ID when hosting
+            // Broadcast LAN discovery beacon to every active subnet broadcast + 255.255.255.255 when hosting
             if (IsHost && IsConnected && now - lastBeaconTime >= 0.75f)
             {
                 lastBeaconTime = now;
-                int players = 1 + connectedClients.Count;
-                string beacon = $"SW_BEACON|{hostRoomName}|{hostColorHex}|{SpacewalkConstants.LanGamePort}|{players}|{localInstanceId}";
-                SendRaw(beacon, new IPEndPoint(IPAddress.Broadcast, SpacewalkConstants.LanDiscoveryPort));
+                string beacon = BuildHostBeaconPayload();
+                currentHostBeaconPayload = beacon;
+                SendBroadcastToAllSubnets(gameSocket, beacon);
+            }
+
+            // Active LAN probe so hosts can reply unicast directly (bypasses Android/router broadcast filtering)
+            if (discovering && discoveryClient != null && now - lastProbeTime >= 1.0f)
+            {
+                lastProbeTime = now;
+                if (broadcastEndPoints == null || broadcastEndPoints.Count == 0)
+                {
+                    RefreshLocalIpCache();
+                }
+                SendBroadcastToAllSubnets(discoveryClient, $"SW_PROBE|{localInstanceId}");
             }
 
             // Client keepalive heartbeat so Host knows we are still in the room
@@ -399,6 +543,21 @@ namespace Spacewalk
             catch { }
         }
 
+        private void SendBroadcastToAllSubnets(UdpClient client, string text)
+        {
+            if (client == null || string.IsNullOrEmpty(text)) return;
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            if (broadcastEndPoints == null || broadcastEndPoints.Count == 0)
+            {
+                try { client.Send(bytes, bytes.Length, new IPEndPoint(IPAddress.Broadcast, SpacewalkConstants.LanDiscoveryPort)); } catch { }
+                return;
+            }
+            for (int i = 0; i < broadcastEndPoints.Count; i++)
+            {
+                try { client.Send(bytes, bytes.Length, broadcastEndPoints[i]); } catch { }
+            }
+        }
+
         private void ReceiveLoop()
         {
             while (running && gameSocket != null)
@@ -426,6 +585,25 @@ namespace Spacewalk
                     IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
                     byte[] data = discoveryClient.Receive(ref remote);
                     string msg = Encoding.UTF8.GetString(data);
+                    if (msg.StartsWith("SW_PROBE|"))
+                    {
+                        string[] probeParts = msg.Split('|');
+                        if (probeParts.Length >= 2 && probeParts[1] == localInstanceId)
+                        {
+                            continue;
+                        }
+                        string reply = currentHostBeaconPayload;
+                        if (IsHost && IsConnected && !string.IsNullOrEmpty(reply))
+                        {
+                            try
+                            {
+                                byte[] replyBytes = Encoding.UTF8.GetBytes(reply);
+                                discoveryClient.Send(replyBytes, replyBytes.Length, remote);
+                            }
+                            catch { }
+                        }
+                        continue;
+                    }
                     if (msg.StartsWith("SW_BEACON|"))
                     {
                         string[] parts = msg.Split('|');
@@ -469,6 +647,7 @@ namespace Spacewalk
         {
             StopDiscovery();
             Disconnect();
+            ReleaseAndroidMulticastLock();
         }
     }
 }

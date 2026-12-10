@@ -33,6 +33,7 @@ namespace Spacewalk.Editor
 #endif
     {
         public const string InteractorPrefabPath = "Assets/CardboardInteract/Interactor.prefab";
+        private const string AppIconAssetPath = "Assets/Spacewalk/Textures/AppIcon.png";
 
         private const string FallbackSubsystemManifestJson =
 @"{
@@ -231,6 +232,27 @@ namespace Spacewalk.Editor
             {
                 Debug.LogWarning("[CardboardAndroidBuildFix] Primary Android Graphics API is not OpenGLES3; Cardboard Calibration Tool recommends OpenGLES3.");
             }
+
+            EnsureAndroidAppIcons();
+        }
+
+        private static void EnsureAndroidAppIcons()
+        {
+            Texture2D icon = AssetDatabase.LoadAssetAtPath<Texture2D>(AppIconAssetPath);
+            if (icon == null) return;
+
+            PlayerSettings.SetIcons(NamedBuildTarget.Unknown, new[] { icon }, IconKind.Any);
+#if UNITY_ANDROID
+            PlatformIcon[] slots = PlayerSettings.GetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Adaptive);
+            if (slots != null && slots.Length > 0)
+            {
+                for (int i = 0; i < slots.Length; i++)
+                {
+                    slots[i].SetTextures(icon, icon);
+                }
+                PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Adaptive, slots);
+            }
+#endif
         }
 
 #if UNITY_ANDROID
@@ -240,6 +262,8 @@ namespace Spacewalk.Editor
             {
                 return;
             }
+
+            EnsureAndroidLanPermissions(unityLibraryPath);
 
             string manifestDir = Path.Combine(
                 unityLibraryPath,
@@ -264,6 +288,40 @@ namespace Spacewalk.Editor
             {
                 File.WriteAllText(destManifestPath, FallbackSubsystemManifestJson);
                 Debug.Log($"[CardboardAndroidBuildFix] Wrote fallback Cardboard subsystem manifest to Gradle project: {destManifestPath}");
+            }
+        }
+
+        private static void EnsureAndroidLanPermissions(string unityLibraryPath)
+        {
+            string manifestPath = Path.Combine(unityLibraryPath, "src", "main", "AndroidManifest.xml");
+            if (!File.Exists(manifestPath)) return;
+
+            string xml = File.ReadAllText(manifestPath);
+            string[] requiredPermissions =
+            {
+                "android.permission.INTERNET",
+                "android.permission.ACCESS_NETWORK_STATE",
+                "android.permission.ACCESS_WIFI_STATE",
+                "android.permission.CHANGE_WIFI_MULTICAST_STATE"
+            };
+
+            string toInsert = "";
+            for (int i = 0; i < requiredPermissions.Length; i++)
+            {
+                if (!xml.Contains(requiredPermissions[i]))
+                {
+                    toInsert += $"    <uses-permission android:name=\"{requiredPermissions[i]}\" />\n";
+                }
+            }
+
+            if (string.IsNullOrEmpty(toInsert)) return;
+
+            int appIdx = xml.IndexOf("<application");
+            if (appIdx >= 0)
+            {
+                xml = xml.Insert(appIdx, toInsert);
+                File.WriteAllText(manifestPath, xml);
+                Debug.Log("[CardboardAndroidBuildFix] Added LAN Wi-Fi multicast/broadcast permissions to AndroidManifest.xml.");
             }
         }
 

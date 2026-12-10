@@ -121,7 +121,7 @@ namespace Spacewalk
                 ? evaTasks[state.activeTaskIndex]
                 : null;
 
-        private bool IsAuthoritative =>
+        public bool IsAuthoritative =>
             selectedMode == EVAGameMode.MissionSoloAI ||
             selectedMode == EVAGameMode.MissionLanHost ||
             selectedMode == EVAGameMode.FreelookTour ||
@@ -194,6 +194,40 @@ namespace Spacewalk
 
         public void SetRole(EVARole role)
         {
+            if (role == EVARole.None) return;
+
+            if (activeNetwork != null && activeNetwork.IsConnected)
+            {
+                if (!IsAuthoritative)
+                {
+                    // Clients cannot select the role currently held by the Host
+                    EVARole hostRole = (EVARole)state.hostRole;
+                    if (hostRole != EVARole.None && role == hostRole)
+                    {
+                        return;
+                    }
+                    localRole = role;
+                    return;
+                }
+
+                // Host can always switch roles; auto-swap connected partner to the complementary role immediately
+                localRole = role;
+                state.hostRole = (int)localRole;
+                EVARole partnerComplementary = localRole == EVARole.Holder ? EVARole.Wrench : EVARole.Holder;
+                if (remotePeers.Count > 0)
+                {
+                    var keys = new List<string>(remotePeers.Keys);
+                    for (int i = 0; i < keys.Count; i++)
+                    {
+                        PlayerPosePacket p = remotePeers[keys[i]];
+                        p.role = (int)partnerComplementary;
+                        remotePeers[keys[i]] = p;
+                    }
+                }
+                activeNetwork.BroadcastState(state);
+                return;
+            }
+
             localRole = role;
         }
 
@@ -1159,13 +1193,15 @@ namespace Spacewalk
             EVAPhase nextPhase = (EVAPhase)incoming.phase;
             state = incoming;
 
+            // Keep Client on the complementary role whenever Host selects or switches their role
+            if (!IsAuthoritative && state.hostRole != 0 && (EVARole)state.hostRole == localRole)
+            {
+                localRole = localRole == EVARole.Holder ? EVARole.Wrench : EVARole.Holder;
+            }
+
             // Client auto-launches into EVA when Host starts the room!
             if (!IsAuthoritative && prevPhase == EVAPhase.Launcher && (nextPhase == EVAPhase.Playing || nextPhase == EVAPhase.Freelook))
             {
-                if ((EVARole)state.hostRole == localRole && state.hostRole != 0)
-                {
-                    localRole = localRole == EVARole.Holder ? EVARole.Wrench : EVARole.Holder;
-                }
                 StartPlayNow(true);
             }
             else if (!IsAuthoritative && prevPhase != EVAPhase.Launcher && nextPhase == EVAPhase.Launcher)
@@ -1176,6 +1212,11 @@ namespace Spacewalk
 
         private void HandleRemotePeerPose(string peerKey, PlayerPosePacket pose)
         {
+            // Enforce complementary role on Host so a stale in-flight packet never shows duplicate roles
+            if (IsAuthoritative && pose.role == (int)localRole && localRole != EVARole.None)
+            {
+                pose.role = (int)(localRole == EVARole.Holder ? EVARole.Wrench : EVARole.Holder);
+            }
             remotePeers[peerKey] = pose;
         }
 

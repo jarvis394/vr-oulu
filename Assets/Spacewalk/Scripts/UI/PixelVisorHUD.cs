@@ -366,7 +366,10 @@ namespace Spacewalk
             UpdateReticleProgressRing(dwellProgress);
             if (comfortFadeImg != null)
             {
-                comfortFadeImg.color = new Color(0.01f, 0.02f, 0.04f, Mathf.Clamp01(screenFadeAlpha));
+                float alpha = Mathf.Clamp01(screenFadeAlpha);
+                bool showFade = alpha > 0.002f;
+                if (comfortFadeImg.enabled != showFade) comfortFadeImg.enabled = showFade;
+                if (showFade) comfortFadeImg.color = new Color(0f, 0f, 0f, alpha);
             }
             if (damageFlashImg != null)
             {
@@ -544,8 +547,10 @@ namespace Spacewalk
 
             if (comfortFadeImg != null)
             {
-                float darkAlpha = Mathf.Max(screenFadeAlpha, comfortTunnelAlpha * 0.65f);
-                comfortFadeImg.color = new Color(0.01f, 0.02f, 0.04f, Mathf.Clamp01(darkAlpha));
+                float darkAlpha = Mathf.Clamp01(Mathf.Max(screenFadeAlpha, comfortTunnelAlpha * 0.65f));
+                bool showFade = darkAlpha > 0.002f;
+                if (comfortFadeImg.enabled != showFade) comfortFadeImg.enabled = showFade;
+                if (showFade) comfortFadeImg.color = new Color(0f, 0f, 0f, darkAlpha);
             }
         }
 
@@ -610,7 +615,6 @@ namespace Spacewalk
             reticleCanvas.sortingOrder = 100;
             go.GetComponent<RectTransform>().sizeDelta = new Vector2(960f, 540f);
 
-            comfortFadeImg = CreateOverlayImage(go.transform, "ComfortFade", Color.clear);
             damageFlashImg = CreateAlertVignetteOverlay(go.transform, "DamageFlash");
 
             // Crisp Oculus circular center gaze dot with subtle dark rim
@@ -645,6 +649,10 @@ namespace Spacewalk
             reticleProgressRing.raycastTarget = false;
             reticleProgressRing.enabled = false;
             ApplyAlwaysOnTop(reticleProgressRing);
+
+            // Created last so fade-to-black cleanly covers the entire viewport including the reticle
+            comfortFadeImg = CreateOverlayImage(go.transform, "ComfortFade", Color.clear);
+            comfortFadeImg.enabled = false;
         }
 
         private void BuildLeftHandControlPlane()
@@ -1073,10 +1081,10 @@ namespace Spacewalk
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = Vector2.zero;
             rt.anchorMax = Vector2.one;
-            // Generous margin so the quad spans 100% of every eye frustum in VR and wide desktop viewports;
+            // Generous margin (>150 deg FOV) so the quad spans 100% of every eye frustum in VR and wide desktop viewports;
             // the Spacewalk/AlertVignette shader evaluates exact per-eye/per-screen NDC coordinates.
-            rt.offsetMin = new Vector2(-900f, -700f);
-            rt.offsetMax = new Vector2(900f, 700f);
+            rt.offsetMin = new Vector2(-2400f, -2400f);
+            rt.offsetMax = new Vector2(2400f, 2400f);
 
             var img = go.GetComponent<Image>();
             img.color = Color.clear;
@@ -1133,8 +1141,9 @@ namespace Spacewalk
             var rt = go.GetComponent<RectTransform>();
             rt.anchorMin = Vector2.zero;
             rt.anchorMax = Vector2.one;
-            rt.offsetMin = new Vector2(-240f, -240f);
-            rt.offsetMax = new Vector2(240f, 240f);
+            // >150 deg FOV coverage at z=0.90m so fade-to-black covers 100% of desktop screens and both VR eye lenses
+            rt.offsetMin = new Vector2(-2400f, -2400f);
+            rt.offsetMax = new Vector2(2400f, 2400f);
             var img = go.GetComponent<Image>();
             img.sprite = PixelFontFactory.GetSolidPixelSprite();
             img.color = color;

@@ -337,16 +337,37 @@ namespace Spacewalk
                 roomPlayersLabel.SetColor(twoConnected ? new Color(0.36f, 0.90f, 0.62f) : PixelFontFactory.OculusTextSubtle);
             }
 
-            // Show which role partner chose
+            // Enforce exclusive roles: gray out the Host's role for Client; allow Host to click either role to swap both players
+            bool isHost = gameManager.IsAuthoritative;
             EVARole partnerRole = gameManager.PartnerRole;
+            EVARole localRole = gameManager.LocalRole;
+
+            foreach (var kv in roomRoleButtons)
+            {
+                if (kv.Value == null) continue;
+                bool takenByHost = !isHost && partnerRole == kv.Key && partnerRole != EVARole.None;
+                kv.Value.SetInteractable(!takenByHost);
+                kv.Value.SetSelected(!takenByHost && kv.Key == localRole);
+            }
+
             if (roomRoleSubLabels.TryGetValue(EVARole.Holder, out var holderSub))
-                holderSub.SetText(partnerRole == EVARole.Holder
-                    ? SpacewalkLocalization.T("Partner selected", "Pari valitsi tämän")
-                    : SpacewalkLocalization.T("Steady loose parts", "Pidä irtonaiset osat paikallaan"));
+            {
+                if (!isHost && partnerRole == EVARole.Holder)
+                    holderSub.SetText(SpacewalkLocalization.T("Taken by Host", "Isännän rooli"));
+                else if (isHost && twoConnected && partnerRole == EVARole.Holder)
+                    holderSub.SetText(SpacewalkLocalization.T("Partner (select to swap)", "Pari (valitse vaihtaaksesi)"));
+                else
+                    holderSub.SetText(SpacewalkLocalization.T("Steady loose parts", "Pidä irtonaiset osat paikallaan"));
+            }
             if (roomRoleSubLabels.TryGetValue(EVARole.Wrench, out var wrenchSub))
-                wrenchSub.SetText(partnerRole == EVARole.Wrench
-                    ? SpacewalkLocalization.T("Partner selected", "Pari valitsi tämän")
-                    : SpacewalkLocalization.T("Twist head to tighten", "Kierrä päätä kiristääksesi"));
+            {
+                if (!isHost && partnerRole == EVARole.Wrench)
+                    wrenchSub.SetText(SpacewalkLocalization.T("Taken by Host", "Isännän rooli"));
+                else if (isHost && twoConnected && partnerRole == EVARole.Wrench)
+                    wrenchSub.SetText(SpacewalkLocalization.T("Partner (select to swap)", "Pari (valitse vaihtaaksesi)"));
+                else
+                    wrenchSub.SetText(SpacewalkLocalization.T("Twist head to tighten", "Kierrä päätä kiristääksesi"));
+            }
 
             // Start button stays inactive until 2 players are connected + 5 seconds elapsed
             bool canStart = gameManager.IsMultiplayerRoomStartReady(out float remainingSec);

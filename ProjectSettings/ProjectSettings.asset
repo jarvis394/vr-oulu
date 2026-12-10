@@ -310,8 +310,8 @@ PlayerSettings:
     m_Icons:
     - serializedVersion: 2
       m_Icon: {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
-      m_Width: 0
-      m_Height: 0
+      m_Width: 128
+      m_Height: 128
       m_Kind: 0
   m_BuildTargetPlatformIcons:
   - m_BuildTarget: iPhone
@@ -413,32 +413,44 @@ PlayerSettings:
       m_SubKind: App Store
   - m_BuildTarget: Android
     m_Icons:
-    - m_Textures: []
+    - m_Textures:
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
       m_Width: 432
       m_Height: 432
       m_Kind: 2
       m_SubKind: 
-    - m_Textures: []
+    - m_Textures:
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
       m_Width: 324
       m_Height: 324
       m_Kind: 2
       m_SubKind: 
-    - m_Textures: []
+    - m_Textures:
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
       m_Width: 216
       m_Height: 216
       m_Kind: 2
       m_SubKind: 
-    - m_Textures: []
+    - m_Textures:
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
       m_Width: 162
       m_Height: 162
       m_Kind: 2
       m_SubKind: 
-    - m_Textures: []
+    - m_Textures:
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
       m_Width: 108
       m_Height: 108
       m_Kind: 2
       m_SubKind: 
-    - m_Textures: []
+    - m_Textures:
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
+      - {fileID: 2800000, guid: 81440e4b405b4deb8661c832b8fa0115, type: 3}
       m_Width: 81
       m_Height: 81
       m_Kind: 2
