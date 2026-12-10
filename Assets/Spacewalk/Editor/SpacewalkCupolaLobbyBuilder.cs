@@ -61,7 +61,6 @@ namespace Spacewalk.Editor
             public Material solarCells;
         }
 
-        [MenuItem("Spacewalk/Rebuild Cupola Lobby Textures (Force Regenerate)", false, 20)]
         public static void ForceRegenerateTextures()
         {
             EnsureCupolaTextures(forceOverwrite: true);
@@ -357,7 +356,8 @@ namespace Spacewalk.Editor
             deckGroup.transform.SetParent(lobbyRoot.transform, false);
 
             Prim(PrimitiveType.Cube, "CabinFloorDeck", deckGroup.transform, new Vector3(0f, -1.36f, -0.45f), new Vector3(2.85f, 0.08f, 4.35f), m.deckGrate);
-            Prim(PrimitiveType.Cube, "CupolaFloorExtension", deckGroup.transform, new Vector3(0f, -1.36f, 1.98f), new Vector3(2.10f, 0.08f, 0.82f), m.deckGrate);
+            // Starts cleanly at z = +1.726 (just past CabinFloorDeck's +1.725 edge) to prevent coplanar z-fighting.
+            Prim(PrimitiveType.Cube, "CupolaFloorExtension", deckGroup.transform, new Vector3(0f, -1.36f, 2.058f), new Vector3(2.10f, 0.08f, 0.664f), m.deckGrate);
             Prim(PrimitiveType.Cube, "FloorRail_L", deckGroup.transform, new Vector3(-0.52f, -1.31f, -0.35f), new Vector3(0.06f, 0.025f, 4.20f), m.silverMetal);
             Prim(PrimitiveType.Cube, "FloorRail_R", deckGroup.transform, new Vector3(0.52f, -1.31f, -0.35f), new Vector3(0.06f, 0.025f, 4.20f), m.silverMetal);
 
@@ -446,7 +446,7 @@ namespace Spacewalk.Editor
             Light keyLight = keyLightGo.AddComponent<Light>();
             keyLight.type = LightType.Point;
             keyLight.range = 8.5f;
-            keyLight.intensity = 2.4f;
+            keyLight.intensity = 1.45f;
             keyLight.color = new Color(0.95f, 0.97f, 1.0f);
             keyLight.shadows = LightShadows.None;
 
@@ -456,7 +456,7 @@ namespace Spacewalk.Editor
             Light earthshine = cupolaEarthshineGo.AddComponent<Light>();
             earthshine.type = LightType.Point;
             earthshine.range = 6.2f;
-            earthshine.intensity = 1.85f;
+            earthshine.intensity = 1.20f;
             earthshine.color = new Color(0.48f, 0.78f, 1.0f);
             earthshine.shadows = LightShadows.None;
 
@@ -466,7 +466,7 @@ namespace Spacewalk.Editor
             Light rearFill = rearFillGo.AddComponent<Light>();
             rearFill.type = LightType.Point;
             rearFill.range = 5.0f;
-            rearFill.intensity = 1.15f;
+            rearFill.intensity = 0.85f;
             rearFill.color = new Color(1.0f, 0.93f, 0.84f);
             rearFill.shadows = LightShadows.None;
 

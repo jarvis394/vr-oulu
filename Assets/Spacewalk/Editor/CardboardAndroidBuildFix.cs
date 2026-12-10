@@ -53,7 +53,6 @@ namespace Spacewalk.Editor
 
         public int callbackOrder => 100;
 
-        [MenuItem("Spacewalk/Apply Cardboard VR & Interactor to Open Scene", false, 2)]
         public static void ApplyToOpenSceneMenu()
         {
             Scene active = SceneManager.GetActiveScene();

@@ -26,6 +26,8 @@ namespace Spacewalk
         private bool dwellFiredForCurrent;
         private bool buttonFiredForCurrent;
         private bool twistArmed = true;
+        private float twistGraceTimer;
+        private const float TwistGraceDuration = 0.28f;
         private CameraInteract cardboardCameraInteract;
         private bool searchedCardboardOnce;
         private Interactive lastCardboardSelected;
@@ -265,7 +267,7 @@ namespace Spacewalk
             EVAInteractable next = null;
 
             // SphereCast gives comfortable forgiveness on Cardboard VR for thin handrails & bolts
-            if (Physics.SphereCast(ray, 0.065f, out RaycastHit hit, maxRayDistance, interactMask, QueryTriggerInteraction.Collide))
+            if (Physics.SphereCast(ray, 0.09f, out RaycastHit hit, maxRayDistance, interactMask, QueryTriggerInteraction.Collide))
             {
                 var found = hit.collider.GetComponentInParent<EVAInteractable>();
                 if (found != null && found.isInteractable)
@@ -274,12 +276,29 @@ namespace Spacewalk
                 }
             }
 
+            // Hold TwistTool lock briefly during head-roll wobble so twisting bolts/dials doesn't drop mid-turn
+            if (next == null &&
+                currentTarget != null &&
+                currentTarget.isInteractable &&
+                currentTarget.isActiveAndEnabled &&
+                currentTarget.interactKind == EVAInteractKind.TwistTool &&
+                twistGraceTimer < TwistGraceDuration)
+            {
+                twistGraceTimer += Time.deltaTime;
+                next = currentTarget;
+            }
+            else if (next != null)
+            {
+                twistGraceTimer = 0f;
+            }
+
             if (next != currentTarget)
             {
                 if (currentTarget != null) currentTarget.SetHovered(false);
                 currentTarget = next;
                 dwellTimer = 0f;
                 dwellFiredForCurrent = false;
+                twistGraceTimer = 0f;
                 if (currentTarget != null) currentTarget.SetHovered(true);
             }
         }

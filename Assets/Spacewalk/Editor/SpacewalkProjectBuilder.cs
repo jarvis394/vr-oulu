@@ -1,7 +1,11 @@
 #if UNITY_EDITOR
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using UnityEditor;
+using UnityEditor.Build;
+using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.EventSystems;
@@ -20,10 +24,64 @@ namespace Spacewalk.Editor
     /// - Builds a first-person astronaut spacesuit rig (chest + left/right gloved hands with diegetic wrist displays)
     /// - Instantiates the real NASA ISS_stationary.glb model and verifies ZERO geometric overlap for all 6 anchors & 4 chores
     /// - Rotates top truss stations to give players a dramatic view across the bottom of the station and Earth below
-    /// Run via menu: Spacewalk -> Build Complete Scene & Assets
+    /// Automatically syncs the scene whenever builder scripts change or before builds.
     /// </summary>
+    [InitializeOnLoad]
     public static class SpacewalkProjectBuilder
     {
+        private const string BuilderHashCachePath = "Library/SpacewalkSceneBuilderHash.txt";
+        private static readonly string[] BuilderTrackedFiles =
+        {
+            "Assets/Spacewalk/Editor/SpacewalkProjectBuilder.cs",
+            "Assets/Spacewalk/Editor/SpacewalkCupolaLobbyBuilder.cs"
+        };
+
+        static SpacewalkProjectBuilder()
+        {
+            EditorApplication.delayCall += AutoSyncSceneIfNeeded;
+        }
+
+        public static void AutoSyncSceneIfNeeded()
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode || EditorApplication.isCompiling || EditorApplication.isUpdating)
+            {
+                return;
+            }
+
+            string currentHash = ComputeBuilderHash();
+            bool sceneMissing = !File.Exists(ScenePath);
+            string cachedHash = File.Exists(BuilderHashCachePath) ? File.ReadAllText(BuilderHashCachePath).Trim() : string.Empty;
+
+            if (!sceneMissing && string.Equals(currentHash, cachedHash, System.StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (BuildEverythingInternal(showDialog: false))
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(BuilderHashCachePath));
+                File.WriteAllText(BuilderHashCachePath, currentHash);
+            }
+        }
+
+        private static string ComputeBuilderHash()
+        {
+            using (var sha = SHA256.Create())
+            {
+                var sb = new StringBuilder();
+                for (int i = 0; i < BuilderTrackedFiles.Length; i++)
+                {
+                    string path = BuilderTrackedFiles[i];
+                    if (File.Exists(path))
+                    {
+                        byte[] bytes = File.ReadAllBytes(path);
+                        byte[] digest = sha.ComputeHash(bytes);
+                        sb.Append(System.BitConverter.ToString(digest));
+                    }
+                }
+                return sb.ToString();
+            }
+        }
         private const string TexDir = "Assets/Spacewalk/Textures";
         private const string MatDir = "Assets/Spacewalk/Materials";
         private const string ModelDir = "Assets/Spacewalk/Models";
@@ -74,7 +132,6 @@ namespace Spacewalk.Editor
             public Material astroHarness;
         }
 
-        [MenuItem("Spacewalk/Build Complete Scene & Assets", false, 1)]
         public static void BuildEverything()
         {
             BuildEverythingInternal(showDialog: true);
@@ -85,7 +142,7 @@ namespace Spacewalk.Editor
             BuildEverythingInternal(showDialog: false);
         }
 
-        private static void BuildEverythingInternal(bool showDialog)
+        private static bool BuildEverythingInternal(bool showDialog)
         {
             EnsureFolders();
             SpacewalkCupolaLobbyBuilder.EnsureCupolaTextures();
@@ -109,7 +166,7 @@ namespace Spacewalk.Editor
                 {
                     Debug.LogError("[Spacewalk] ISS_stationary.glb failed to load in batch build.");
                 }
-                return;
+                return false;
             }
 
             GameObject astroPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(AstroObjPath);
@@ -131,6 +188,7 @@ namespace Spacewalk.Editor
                     "Press PLAY to test!",
                     "Awesome!");
             }
+            return true;
         }
 
         private static void EnsureFolders()
@@ -591,7 +649,7 @@ namespace Spacewalk.Editor
             Light sun = sunGo.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.color = new Color(1.0f, 0.985f, 0.955f);
-            sun.intensity = 2.35f;
+            sun.intensity = 1.45f;
             sun.shadows = LightShadows.Soft;
             sunGo.transform.rotation = Quaternion.Euler(34f, -38f, 0f);
 
@@ -599,7 +657,7 @@ namespace Spacewalk.Editor
             Light earthFill = earthBounceGo.AddComponent<Light>();
             earthFill.type = LightType.Directional;
             earthFill.color = new Color(0.45f, 0.74f, 1.0f);
-            earthFill.intensity = 0.62f;
+            earthFill.intensity = 0.45f;
             earthFill.shadows = LightShadows.None;
             earthBounceGo.transform.rotation = Quaternion.Euler(-72f, 15f, 0f);
 
@@ -2212,6 +2270,16 @@ namespace Spacewalk.Editor
             scenes.RemoveAll(s => s.path == scenePath);
             scenes.Insert(0, new EditorBuildSettingsScene(scenePath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
+        }
+    }
+
+    public sealed class SpacewalkPreBuildSceneSync : IPreprocessBuildWithReport
+    {
+        public int callbackOrder => 10;
+
+        public void OnPreprocessBuild(BuildReport report)
+        {
+            SpacewalkProjectBuilder.AutoSyncSceneIfNeeded();
         }
     }
 }

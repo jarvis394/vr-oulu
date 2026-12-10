@@ -17,6 +17,8 @@ public class CameraInteract : MonoBehaviour
     [SerializeField] float defaultDwellTimer = 1.5f;
     [SerializeField] float defaultTwistMultiplier = 6f;
     [SerializeField] float maxInteractDistance = 30f;
+    [SerializeField] float twistSafeCastRadius = 0.085f;
+    [SerializeField] float twistGraceDuration = 0.28f;
     [SerializeField] float playerHeight = 1.7f;
     [SerializeField] LayerMask interactLayer = ~0;
     [SerializeField] GameObject dwellCircle;
@@ -35,6 +37,7 @@ public class CameraInteract : MonoBehaviour
     float startAngle = 0;
     int twistVisual = 0;
     bool rollReset = true;
+    float twistLostTimer = 0f;
 
     public static RaycastHit GetLatestHit() { return hit; }
     public static Transform GetPlayerTransform()
@@ -50,11 +53,31 @@ public class CameraInteract : MonoBehaviour
 
     void Update()
     {
-        if (Physics.Raycast(transform.position, transform.forward, out hit, maxInteractDistance, interactLayer) && hit.transform.GetComponent<Interactive>())
+        Interactive hitInteractive = null;
+        if (Physics.Raycast(transform.position, transform.forward, out hit, maxInteractDistance, interactLayer))
         {
-            if (!selected || hit.transform.gameObject != selected.gameObject)
+            hitInteractive = hit.transform.GetComponent<Interactive>();
+        }
+
+        // Forgiving SphereCast fallback for Twist targets (screws, bolts, valves, dials) so head-tilt wobble doesn't miss
+        if (hitInteractive == null && twistSafeCastRadius > 0.001f &&
+            Physics.SphereCast(transform.position, twistSafeCastRadius, transform.forward, out RaycastHit sphereHit, maxInteractDistance, interactLayer))
+        {
+            var candidate = sphereHit.transform.GetComponent<Interactive>();
+            if (candidate != null && (candidate.interactModeOverride == InteractMode.Twist ||
+                (candidate.interactModeOverride == InteractMode.None && defaultInteractionMode == InteractMode.Twist)))
             {
-                selected = hit.transform.GetComponent<Interactive>();
+                hit = sphereHit;
+                hitInteractive = candidate;
+            }
+        }
+
+        if (hitInteractive != null)
+        {
+            twistLostTimer = 0f;
+            if (!selected || hitInteractive.gameObject != selected.gameObject)
+            {
+                selected = hitInteractive;
                 lastMode = selected.interactModeOverride;
                 dwellTimer = selected.dwellTimerOverride;
                 twistMultiplier = selected.twistMultiplierOverride;
@@ -70,7 +93,16 @@ public class CameraInteract : MonoBehaviour
         }
         else if (selected)
         {
-            selected = null;
+            // Keep Twist targets locked briefly during head-roll wobble so mid-twist gestures don't reset
+            if (lastMode == InteractMode.Twist && selected.isActiveAndEnabled && twistLostTimer < twistGraceDuration)
+            {
+                twistLostTimer += Time.deltaTime;
+            }
+            else
+            {
+                selected = null;
+                twistLostTimer = 0f;
+            }
         }
 
         reticle.SetActive(selected && lastMode == InteractMode.Dwell);

@@ -271,23 +271,31 @@ namespace Spacewalk
 
         private IEnumerator FadeTransitionRoutine(System.Action onMidpoint)
         {
-            const float fadeDur = 0.16f;
+            const float fadeDur = 0.40f;
+            const float holdBlackDur = 0.20f;
             float t = 0f;
             while (t < fadeDur)
             {
                 t += Time.deltaTime;
-                lobbyFadeAlpha = Mathf.Clamp01(t / fadeDur);
+                float u = Mathf.Clamp01(t / fadeDur);
+                lobbyFadeAlpha = u * u * (3f - 2f * u);
                 yield return null;
             }
             lobbyFadeAlpha = 1f;
 
             onMidpoint?.Invoke();
 
+            if (holdBlackDur > 0f)
+            {
+                yield return new WaitForSeconds(holdBlackDur);
+            }
+
             t = 0f;
             while (t < fadeDur)
             {
                 t += Time.deltaTime;
-                lobbyFadeAlpha = 1f - Mathf.Clamp01(t / fadeDur);
+                float u = Mathf.Clamp01(t / fadeDur);
+                lobbyFadeAlpha = 1f - (u * u * (3f - 2f * u));
                 yield return null;
             }
             lobbyFadeAlpha = 0f;
@@ -690,13 +698,26 @@ namespace Spacewalk
 
             if (aiRole != EVARole.None && aiCrewmate != null)
             {
-                HandrailAnchor aiAnchor = navigator != null ? navigator.GetAnchor(taskAnchorIdx) : null;
+                // Keep the AI crewmate at the human player's current station so it never teleports
+                // ahead to the next task before the local player arrives.
+                int aiTargetAnchorIdx = localRole != EVARole.None ? localPose.anchorIndex : taskAnchorIdx;
+                if (localRole == EVARole.None && remotePeers.Count > 0)
+                {
+                    foreach (var kv in remotePeers)
+                    {
+                        aiTargetAnchorIdx = kv.Value.anchorIndex;
+                        break;
+                    }
+                }
+
+                HandrailAnchor aiAnchor = navigator != null ? navigator.GetAnchor(aiTargetAnchorIdx) : null;
                 Vector3 aiEye = aiAnchor != null ? aiAnchor.GetEyePosition(aiRole) : Vector3.zero;
                 Vector3 aiShield = aiAnchor != null ? aiAnchor.GetShieldPosition(aiRole) : Vector3.down;
                 bool debrisImminent = state.missionTime > state.debrisNextTime - 1.6f;
+                EVATaskBase aiTask = aiTargetAnchorIdx == taskAnchorIdx ? activeTask : null;
 
                 PlayerPosePacket aiPose = aiCrewmate.EvaluateAI(
-                    aiRole, dt, state.missionTime, taskAnchorIdx, activeTask, aiEye, aiShield, debrisImminent, in state);
+                    aiRole, dt, state.missionTime, aiTargetAnchorIdx, aiTask, aiEye, aiShield, debrisImminent, in state);
 
                 state.aiAnchorIndex = aiPose.anchorIndex;
                 state.aiYaw = aiPose.yaw;

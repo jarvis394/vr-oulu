@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
+using UnityEngine.XR;
 
 namespace Spacewalk
 {
@@ -90,10 +91,15 @@ namespace Spacewalk
 
         private Material alwaysOnTopUiMat;
         private Material alwaysOnTopFontMat;
+        private Material alertVignetteMat;
+        private Sprite fallbackVignetteSprite;
+        private XRModeSwitcher xrModeSwitcher;
         private Sprite[] runtimeSprites;
         private float toastTimer;
         private string currentToast = "";
         private bool hudVisible;
+
+        private static readonly int VrLensModePropId = Shader.PropertyToID("_VrLensMode");
 
         private static readonly Color ColCyan = new Color(0.32f, 0.78f, 1.0f, 1f);
         private static readonly Color ColAmber = new Color(0.98f, 0.72f, 0.22f, 1f);
@@ -115,6 +121,22 @@ namespace Spacewalk
                 alwaysOnTopFontMat.SetFloat("_AlphaOnly", 1f);
                 Font.textureRebuilt += OnFontAtlasRebuilt;
             }
+
+            Material alertTemplate = Resources.Load<Material>("M_AlertVignette");
+            if (alertTemplate != null)
+            {
+                alertVignetteMat = new Material(alertTemplate);
+            }
+            else
+            {
+                Shader alertShader = Shader.Find("Spacewalk/AlertVignette");
+                if (alertShader != null)
+                {
+                    alertVignetteMat = new Material(alertShader);
+                }
+            }
+
+            xrModeSwitcher = FindAnyObjectByType<XRModeSwitcher>();
 
             PrepareIconSprites();
             HideLegacyWristBezel(leftWristMount, "LeftWristBezel");
@@ -349,6 +371,7 @@ namespace Spacewalk
             if (damageFlashImg != null)
             {
                 damageFlashImg.color = Color.clear;
+                damageFlashImg.enabled = false;
             }
         }
 
@@ -498,10 +521,26 @@ namespace Spacewalk
                 }
             }
 
-            // --- VISOR FLASH & FADE SNAP ---
-            float warnEdgeFlash = debrisWarn ? (0.14f + 0.10f * Mathf.Sin(Time.time * 10f)) : 0f;
+            // --- VISOR RADIAL EDGE ALERT & FADE SNAP ---
+            float warnEdgeFlash = debrisWarn ? (0.42f + 0.24f * (0.5f + 0.5f * Mathf.Sin(Time.time * 9f))) : 0f;
+            float alertAlpha = Mathf.Clamp01(Mathf.Max(damageFlashAlpha * 0.85f, warnEdgeFlash));
             if (damageFlashImg != null)
-                damageFlashImg.color = new Color(1f, 0.14f, 0.18f, Mathf.Clamp01(Mathf.Max(damageFlashAlpha * 0.55f, warnEdgeFlash)));
+            {
+                bool showAlert = alertAlpha > 0.002f;
+                if (damageFlashImg.enabled != showAlert)
+                {
+                    damageFlashImg.enabled = showAlert;
+                }
+                if (showAlert)
+                {
+                    if (alertVignetteMat != null)
+                    {
+                        bool isVr = (xrModeSwitcher != null && xrModeSwitcher.IsVrActive) || XRSettings.isDeviceActive;
+                        alertVignetteMat.SetFloat(VrLensModePropId, isVr ? 1f : 0f);
+                    }
+                    damageFlashImg.color = new Color(1f, 0.14f, 0.18f, alertAlpha);
+                }
+            }
 
             if (comfortFadeImg != null)
             {
@@ -572,7 +611,7 @@ namespace Spacewalk
             go.GetComponent<RectTransform>().sizeDelta = new Vector2(960f, 540f);
 
             comfortFadeImg = CreateOverlayImage(go.transform, "ComfortFade", Color.clear);
-            damageFlashImg = CreateOverlayImage(go.transform, "DamageFlash", Color.clear);
+            damageFlashImg = CreateAlertVignetteOverlay(go.transform, "DamageFlash");
 
             // Crisp Oculus circular center gaze dot with subtle dark rim
             GameObject ringGo = new GameObject("ReticleOutline", typeof(RectTransform), typeof(Image));
@@ -991,6 +1030,7 @@ namespace Spacewalk
         private void OnDestroy()
         {
             Font.textureRebuilt -= OnFontAtlasRebuilt;
+            if (alertVignetteMat != null) Destroy(alertVignetteMat);
         }
 
         private Image CreateGaugeBar(Transform parent, string name, Vector2 pos, float width, Color color, bool alwaysOnTop = false)
@@ -1024,6 +1064,66 @@ namespace Spacewalk
             fImg.raycastTarget = false;
             if (alwaysOnTop) ApplyAlwaysOnTop(fImg);
             return fImg;
+        }
+
+        private Image CreateAlertVignetteOverlay(Transform parent, string name)
+        {
+            GameObject go = new GameObject(name, typeof(RectTransform), typeof(Image));
+            go.transform.SetParent(parent, false);
+            var rt = go.GetComponent<RectTransform>();
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            // Generous margin so the quad spans 100% of every eye frustum in VR and wide desktop viewports;
+            // the Spacewalk/AlertVignette shader evaluates exact per-eye/per-screen NDC coordinates.
+            rt.offsetMin = new Vector2(-900f, -700f);
+            rt.offsetMax = new Vector2(900f, 700f);
+
+            var img = go.GetComponent<Image>();
+            img.color = Color.clear;
+            img.raycastTarget = false;
+            img.enabled = false;
+
+            if (alertVignetteMat != null)
+            {
+                img.sprite = PixelFontFactory.GetSolidPixelSprite();
+                img.material = alertVignetteMat;
+            }
+            else
+            {
+                img.sprite = GetOrCreateFallbackVignetteSprite();
+                ApplyAlwaysOnTop(img);
+            }
+
+            return img;
+        }
+
+        private Sprite GetOrCreateFallbackVignetteSprite()
+        {
+            if (fallbackVignetteSprite != null) return fallbackVignetteSprite;
+
+            const int size = 128;
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            {
+                float ny = (y / (float)(size - 1)) * 2f - 1f;
+                for (int x = 0; x < size; x++)
+                {
+                    float nx = (x / (float)(size - 1)) * 2f - 1f;
+                    float r = Mathf.Sqrt(nx * nx + ny * ny);
+                    float edge = Mathf.SmoothStep(0.56f, 1.0f, r);
+                    float alpha = Mathf.Pow(Mathf.Clamp01(edge), 1.55f);
+                    pixels[y * size + x] = new Color(1f, 1f, 1f, alpha);
+                }
+            }
+            tex.SetPixels(pixels);
+            tex.Apply(false, true);
+            fallbackVignetteSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), 100f);
+            return fallbackVignetteSprite;
         }
 
         private Image CreateOverlayImage(Transform parent, string name, Color color)

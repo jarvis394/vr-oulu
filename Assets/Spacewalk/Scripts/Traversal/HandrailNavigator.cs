@@ -14,7 +14,8 @@ namespace Spacewalk
         [SerializeField] private EVAHeadController headController;
         [SerializeField] private HandrailAnchor[] anchors;
         [SerializeField] private float glideDuration = 0.58f;
-        [SerializeField] private float fadeDuration = 0.16f;
+        [SerializeField] private float fadeDuration = 0.40f;
+        [SerializeField] private float fadeHoldBlackDuration = 0.22f;
 
         private Coroutine moveCoroutine;
         private EVAComfortMode comfortMode = EVAComfortMode.FadeSnap;
@@ -127,23 +128,32 @@ namespace Spacewalk
         private IEnumerator FadeSnapRoutine(HandrailAnchor target, EVARole role)
         {
             IsTransitioning = true;
+            float fadeDur = Mathf.Max(0.05f, fadeDuration);
             float t = 0f;
-            while (t < fadeDuration)
+            while (t < fadeDur)
             {
                 t += Time.deltaTime;
-                ScreenFadeAlpha = Mathf.Clamp01(t / fadeDuration);
+                float u = Mathf.Clamp01(t / fadeDur);
+                ScreenFadeAlpha = u * u * (3f - 2f * u);
                 yield return null;
             }
+            ScreenFadeAlpha = 1f;
 
             playerRigRoot.position = target.GetEyePosition(role);
             playerRigRoot.rotation = target.GetBaseFacingRotation(role);
             CurrentAnchorIndex = target.anchorIndex;
 
+            if (fadeHoldBlackDuration > 0f)
+            {
+                yield return new WaitForSeconds(fadeHoldBlackDuration);
+            }
+
             t = 0f;
-            while (t < fadeDuration)
+            while (t < fadeDur)
             {
                 t += Time.deltaTime;
-                ScreenFadeAlpha = 1f - Mathf.Clamp01(t / fadeDuration);
+                float u = Mathf.Clamp01(t / fadeDur);
+                ScreenFadeAlpha = 1f - (u * u * (3f - 2f * u));
                 yield return null;
             }
 

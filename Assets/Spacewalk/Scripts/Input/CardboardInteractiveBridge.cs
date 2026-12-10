@@ -11,7 +11,7 @@ namespace Spacewalk
     {
         private VRGazeButton gazeButton;
         private EVAInteractable evaInteractable;
-        private Collider cachedCollider;
+        private Collider[] cachedColliders;
         private bool managesColliderActiveState;
 
         public void BindButton(VRGazeButton button, float dwellSeconds)
@@ -32,7 +32,7 @@ namespace Spacewalk
         {
             evaInteractable = target;
             gazeButton = null;
-            cachedCollider = GetComponent<Collider>();
+            cachedColliders = GetComponents<Collider>();
 
             if (target == null) return;
 
@@ -74,11 +74,15 @@ namespace Spacewalk
 
         private void SyncColliderState()
         {
-            if (evaInteractable == null || cachedCollider == null) return;
+            if (evaInteractable == null || cachedColliders == null || cachedColliders.Length == 0) return;
             bool shouldEnable = evaInteractable.isInteractable && evaInteractable.isActiveAndEnabled;
-            if (cachedCollider.enabled != shouldEnable)
+            for (int i = 0; i < cachedColliders.Length; i++)
             {
-                cachedCollider.enabled = shouldEnable;
+                var col = cachedColliders[i];
+                if (col != null && col.enabled != shouldEnable)
+                {
+                    col.enabled = shouldEnable;
+                }
             }
         }
 

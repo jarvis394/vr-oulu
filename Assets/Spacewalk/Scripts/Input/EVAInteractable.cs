@@ -17,6 +17,10 @@ namespace Spacewalk
         public float dwellDuration = 1.05f;
         public bool isInteractable = true;
 
+        [Header("Gaze Safe Area")]
+        [Tooltip("Minimum world-space spherical gaze radius for TwistTool screws, bolts, clamps, valves, and dials.")]
+        public float twistSafeAreaRadius = 0.28f;
+
         [Header("Visual Feedback")]
         public Renderer highlightRenderer;
         public Color idleEmission = new Color(0.08f, 0.06f, 0.01f);
@@ -35,6 +39,10 @@ namespace Spacewalk
             {
                 dwellDuration = 0.95f;
             }
+            else if (interactKind == EVAInteractKind.TwistTool)
+            {
+                EnsureTwistSafeAreaCollider();
+            }
 
             if (interactKind == EVAInteractKind.TwistTool ||
                 interactKind == EVAInteractKind.HandrailAnchor ||
@@ -44,6 +52,34 @@ namespace Spacewalk
                 if (bridge == null) bridge = gameObject.AddComponent<CardboardInteractiveBridge>();
                 bridge.BindEVAInteractable(this);
             }
+        }
+
+        /// <summary>
+        /// Adds a generous world-space spherical safe-area collider around TwistTool fasteners/dials/cranks
+        /// so head-tilt twisting stays locked without micro-jitter dropping gaze.
+        /// </summary>
+        private void EnsureTwistSafeAreaCollider()
+        {
+            if (twistSafeAreaRadius <= 0.01f) return;
+
+            Vector3 s = transform.lossyScale;
+            float maxScale = Mathf.Max(0.001f, Mathf.Abs(s.x), Mathf.Abs(s.y), Mathf.Abs(s.z));
+            float requiredLocalRadius = twistSafeAreaRadius / maxScale;
+
+            var existingSphere = GetComponent<SphereCollider>();
+            if (existingSphere != null)
+            {
+                if (existingSphere.radius < requiredLocalRadius)
+                {
+                    existingSphere.radius = requiredLocalRadius;
+                }
+                return;
+            }
+
+            var safeSphere = gameObject.AddComponent<SphereCollider>();
+            safeSphere.isTrigger = true;
+            safeSphere.center = Vector3.zero;
+            safeSphere.radius = requiredLocalRadius;
         }
 
         public void SetHovered(bool hovered)
