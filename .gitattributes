@@ -1,0 +1,60 @@
+# Auto detect text files and perform LF normalization
+* text=auto
+
+# Unity YAML / text assets
+*.cginc text
+*.compute text
+*.cs diff=csharp text
+*.hlsl text
+*.json text
+*.shader text
+*.uss text
+*.uxml text
+*.xml text
+*.yaml text
+*.yml text
+
+# Unity serialized YAML assets
+*.anim text
+*.asset text
+*.controller text
+*.mat text
+*.meta text
+*.overrideController text
+*.physicMaterial text
+*.physicsMaterial2D text
+*.prefab text
+*.renderTexture text
+*.scenetemplate text
+*.unity text
+
+# Web prototype files
+*.html text
+*.css text
+*.js text
+
+# Binary assets
+*.bmp binary
+*.exr binary
+*.fbx binary
+*.gif binary
+*.glb binary
+*.gltf binary
+*.hdr binary
+*.ico binary
+*.jpeg binary
+*.jpg binary
+*.mp3 binary
+*.mp4 binary
+*.obj binary
+*.ogg binary
+*.otf binary
+*.png binary
+*.psd binary
+*.tga binary
+*.tif binary
+*.tiff binary
+*.ttf binary
+*.wav binary
+*.webp binary
+*.zip binary

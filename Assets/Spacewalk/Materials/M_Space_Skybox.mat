@@ -1,0 +1,51 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: M_Space_Skybox
+  m_Shader: {fileID: 4800000, guid: d4e8a1b2c3f449658a7b6c5d4e3f2a1b, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _MainTex:
+        m_Texture: {fileID: 2800000, guid: c95c8ef1fcb58ea4f9a30828cc0fa0ca, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MoonTex:
+        m_Texture: {fileID: 2800000, guid: f1a2b3c4d5e64789a0b1c2d3e4f5a6b7, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _Exposure: 1.35
+    - _MilkyWayTilt: 38
+    - _MoonBrightness: 1.35
+    - _MoonEarthshine: 0.032
+    - _MoonSize: 2.1
+    - _Rotation: 25
+    - _StarContrast: 1.25
+    - _SunIntensity: 1.35
+    - _SunSize: 1.05
+    - _SunSpikeStrength: 0.45
+    m_Colors:
+    - _MoonDirection: {r: -0.32, g: 0.3, b: 0.9, a: 0}
+    - _SunColor: {r: 1, g: 0.96, b: 0.88, a: 1}
+    - _Tint: {r: 1, g: 1, b: 1, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1
