@@ -52,6 +52,7 @@ sysinfo.txt
 *.aab
 *.unitypackage
 *.app
+*_mapping.txt
 *_BackUpThisFolder_ButDontShipItWithYourGame/
 *_BurstDebugInformation_DoNotShip/
 
