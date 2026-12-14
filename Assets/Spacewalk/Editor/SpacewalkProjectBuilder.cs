@@ -96,8 +96,6 @@ namespace Spacewalk.Editor
         private const float LobbyPitch = 55f;
 
         private const string HighResSpherePath = "Assets/Spacewalk/Models/HighResEarthSphere.asset";
-        private const string CabinShellMeshPath = "Assets/Spacewalk/Models/SpacecraftCabinShell.asset";
-        private const string CabinBulkheadMeshPath = "Assets/Spacewalk/Models/SpacecraftFrontBulkhead.asset";
         private const string ParabolicDishMeshPath = "Assets/Spacewalk/Models/ParabolicDishMesh.asset";
         private const string AmbienceAudioPath = "Assets/Spacewalk/Audio/Spacewalk_Ambience.mp3";
         private const string ScenePath = "Assets/Spacewalk/Scenes/SpacewalkEVA.unity";
@@ -109,9 +107,7 @@ namespace Spacewalk.Editor
             public Material earthClouds;
             public Material earthRim;
             public Material hull;
-            public Material cabinWall;
             public Material cabinPanel;
-            public Material cabinLed;
             public Material solar;
             public Material goldFoil;
             public Material yellowRail;
@@ -151,10 +147,8 @@ namespace Spacewalk.Editor
         private static bool BuildEverythingInternal(bool showDialog)
         {
             EnsureFolders();
-            SpacewalkCupolaLobbyBuilder.EnsureCupolaTextures();
             AssetDatabase.Refresh();
             ConfigureTextures();
-            SpacewalkCupolaLobbyBuilder.ConfigureCupolaTextures();
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
@@ -180,12 +174,12 @@ namespace Spacewalk.Editor
             MatPalette mats = BuildMaterials();
             BuildScene(mats, issPrefab, astroPrefab, smoothSphere);
 
-            Debug.Log("[Spacewalk] Built revamped ISS scene with 7-window ISS Cupola lobby (8K panorama with preserved 3D model) and 4 ISS-mounted POI repair stations: " + ScenePath);
+            Debug.Log("[Spacewalk] Built revamped ISS scene with 7-window ISS Cupola lobby (8K panorama with floating crew equipment) and 4 ISS-mounted POI repair stations: " + ScenePath);
             if (showDialog)
             {
                 EditorUtility.DisplayDialog("Spacewalk Builder",
                     "Revamped ISS Spacewalk scene built!\n\n" +
-                    "• 7-Window ISS Cupola Observation Dome Lobby with an 8K panorama and preserved 3D model\n" +
+                    "• 7-Window ISS Cupola Observation Dome Lobby with an 8K panorama and floating crew equipment\n" +
                     "• 4 ISS-authentic EVA stations mounted directly at real ISS POIs:\n" +
                     "  1. Harmony Node 2 Hull Thermal Patch\n" +
                     "  2. Zarya Dynamic Accordion Solar Array Deployment\n" +
@@ -522,17 +516,7 @@ namespace Spacewalk.Editor
                 mat.SetFloat("_Smoothness", 0.38f);
             });
 
-            m.cabinWall = CreateOrUpdateMat("M_CabinWall", "Universal Render Pipeline/Lit", mat =>
-            {
-                mat.SetTexture("_BaseMap", LoadTex("T_StationHull_Albedo.jpg"));
-                mat.SetTextureScale("_BaseMap", new Vector2(4f, 2f));
-                mat.SetColor("_BaseColor", new Color(0.84f, 0.87f, 0.91f));
-                mat.SetFloat("_Metallic", 0.14f);
-                mat.SetFloat("_Smoothness", 0.32f);
-            });
-
             m.cabinPanel = CreatePbrAccent("M_CabinPanel", new Color(0.24f, 0.28f, 0.34f), 0.55f, 0.44f, Color.black);
-            m.cabinLed = CreatePbrAccent("M_CabinLED", new Color(0.82f, 0.94f, 1.0f), 0.1f, 0.8f, new Color(0.75f, 0.92f, 1.0f));
 
             m.solar = CreateOrUpdateMat("M_SolarCells", "Universal Render Pipeline/Lit", mat =>
             {
@@ -692,18 +676,9 @@ namespace Spacewalk.Editor
             if (stationBounds.size.x > 0f)
                 issInstance.transform.localScale *= 109f / stationBounds.size.x;
 
-            // 3b. Retain the original 3D Cupola as an inactive alternative.
-            Vector3 lobbyWorldPos = new Vector3(0f, -219f, -405f);
-            BuildSpacecraftLobby(
-                lobbyWorldPos,
-                mats,
-                out GameObject spacecraftLobbyRoot,
-                out Transform lobbyPlayerSlot,
-                out Transform lobbyMenuMount,
-                out Transform lobbyInfoBoardMount);
-
-            UsePanorama(smoothSphere, ref spacecraftLobbyRoot, ref lobbyPlayerSlot,
-                ref lobbyMenuMount, ref lobbyInfoBoardMount);
+            GameObject spacecraftLobbyRoot = BuildPanorama(smoothSphere,
+                out Transform lobbyMenuMount, out Transform lobbyInfoBoardMount);
+            Transform lobbyPlayerSlot = spacecraftLobbyRoot.transform;
 
             // Gather EVERY renderer bounding box of the ISS so we can mount anchors right on the ISS without clipping inside
             var issRendererBounds = new List<Bounds>();
@@ -1107,38 +1082,8 @@ namespace Spacewalk.Editor
             return Quaternion.Euler(pitchDownDeg, yaw, 0f);
         }
 
-        /// <summary>
-        /// Builds the 7-window ISS Cupola observation dome lobby crammed with authentic
-        /// ISS devices, khaki stowage bags, RWS console, laptops, and crew furniture,
-        /// while preserving the player spawn slot and left/right VR UI mounts.
-        /// </summary>
-        private static void BuildSpacecraftLobby(
-            Vector3 worldPos,
-            MatPalette mats,
-            out GameObject lobbyRoot,
-            out Transform playerSlot,
-            out Transform menuMount,
-            out Transform infoBoardMount)
-        {
-            var cupolaMats = SpacewalkCupolaLobbyBuilder.BuildCupolaMaterials(
-                mats.hull,
-                mats.goldFoil,
-                mats.solar,
-                mats.yellowRail,
-                mats.truss);
-
-            SpacewalkCupolaLobbyBuilder.BuildCupolaLobby(
-                worldPos,
-                cupolaMats,
-                out lobbyRoot,
-                out playerSlot,
-                out menuMount,
-                out infoBoardMount);
-        }
-
-        // Keep the full model with its original slot and mounts for comparisons.
-        internal static void UsePanorama(Mesh sphere, ref GameObject lobby, ref Transform slot,
-            ref Transform menu, ref Transform board)
+        private static GameObject BuildPanorama(Mesh sphere,
+            out Transform menu, out Transform board)
         {
             var material = CreateOrUpdateMat("M_CupolaPanorama", "Spacewalk/CupolaPanorama", mat =>
             {
@@ -1147,124 +1092,29 @@ namespace Spacewalk.Editor
             });
 
             var room = new GameObject("CupolaPanoramaLobby");
-            room.transform.SetPositionAndRotation(slot.position, slot.rotation);
+            room.transform.SetPositionAndRotation(Vector3.down * 80f, Quaternion.Euler(LobbyPitch, 0, 0));
             var shell = CreateSmoothSphere("CupolaPanoramaSphere", room.transform, sphere, 6.4f, material);
             // The shared Earth sphere puts UV (0.5, 0.5) on +X. Face the porthole forward.
             shell.transform.localRotation = Quaternion.Euler(0, -90, 0);
-            menu = Object.Instantiate(menu, room.transform, true);
-            board = Object.Instantiate(board, room.transform, true);
-            menu.name = "PanoramaMenuMount";
-            board.name = "PanoramaInfoMount";
-            // Move the entire group after cloning the UI mounts so they retain their
-            // eye-relative poses. The station is now behind the opaque rear hemisphere.
-            room.transform.SetPositionAndRotation(Vector3.down * 80f, Quaternion.Euler(LobbyPitch, 0, 0));
-            lobby.SetActive(false);
-            lobby = room;
-            slot = room.transform;
-        }
-
-        private static Mesh CreateOrLoadCabinShellMesh(float radius, float length, int segs, string assetPath)
-        {
-            // Build an inward-facing hollow cylinder aligned along Z
-            var verts = new Vector3[(segs + 1) * 2];
-            var norms = new Vector3[(segs + 1) * 2];
-            var uvs = new Vector2[(segs + 1) * 2];
-            float halfLen = length * 0.5f;
-
-            for (int i = 0; i <= segs; i++)
+            menu = CreateMount("PanoramaMenuMount", -1);
+            board = CreateMount("PanoramaInfoMount", 1);
+            var equipment = CreateOrUpdateMat("M_CrewEquipment", "Spacewalk/CrewEquipment", mat =>
             {
-                float u = (float)i / segs;
-                float ang = u * Mathf.PI * 2f;
-                float c = Mathf.Cos(ang);
-                float s = Mathf.Sin(ang);
-                Vector3 inwardNorm = new Vector3(-c, -s, 0f);
+                mat.SetTexture("_BaseMap", LoadTex("T_CrewEquipment.png"));
+                mat.SetVector("_CabinCenter", room.transform.position);
+                mat.SetVector("_CabinForward", room.transform.forward);
+            });
+            SpacewalkCupolaLobbyBuilder.BuildZeroGFloatingProps(room.transform, equipment);
+            return room;
 
-                int idx0 = i * 2;
-                int idx1 = idx0 + 1;
-                verts[idx0] = new Vector3(c * radius, s * radius, -halfLen);
-                verts[idx1] = new Vector3(c * radius, s * radius, halfLen);
-                norms[idx0] = inwardNorm;
-                norms[idx1] = inwardNorm;
-                uvs[idx0] = new Vector2(u * 3f, 0f);
-                uvs[idx1] = new Vector2(u * 3f, 1f);
-            }
-
-            var tris = new int[segs * 6];
-            int t = 0;
-            for (int i = 0; i < segs; i++)
+            Transform CreateMount(string name, int side)
             {
-                int i0 = i * 2;
-                int i1 = i0 + 1;
-                int i2 = i0 + 2;
-                int i3 = i0 + 3;
-                // Winding facing INWARD toward center axis
-                tris[t++] = i0; tris[t++] = i1; tris[t++] = i2;
-                tris[t++] = i2; tris[t++] = i1; tris[t++] = i3;
+                var mount = new GameObject(name).transform;
+                mount.SetParent(room.transform, false);
+                mount.localPosition = new Vector3(side * 1.32f, 0.02f, 1.63f);
+                mount.localRotation = Quaternion.Euler(0, side * 44f, 0);
+                return mount;
             }
-
-            Mesh mesh = new Mesh { name = Path.GetFileNameWithoutExtension(assetPath) };
-            mesh.vertices = verts;
-            mesh.normals = norms;
-            mesh.uv = uvs;
-            mesh.triangles = tris;
-            mesh.RecalculateBounds();
-
-            Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(assetPath);
-            if (existing != null) AssetDatabase.DeleteAsset(assetPath);
-            AssetDatabase.CreateAsset(mesh, assetPath);
-            AssetDatabase.SaveAssets();
-            return mesh;
-        }
-
-        private static Mesh CreateOrLoadFrontBulkheadMesh(float outerR, float innerR, int segs, string assetPath)
-        {
-            // Annular ring in XY plane facing -Z (toward the player inside the cabin), with a true circular hole in the middle!
-            var verts = new Vector3[(segs + 1) * 2];
-            var norms = new Vector3[(segs + 1) * 2];
-            var uvs = new Vector2[(segs + 1) * 2];
-
-            for (int i = 0; i <= segs; i++)
-            {
-                float u = (float)i / segs;
-                float ang = u * Mathf.PI * 2f;
-                float c = Mathf.Cos(ang);
-                float s = Mathf.Sin(ang);
-
-                int idx0 = i * 2;
-                int idx1 = idx0 + 1;
-                verts[idx0] = new Vector3(c * innerR, s * innerR, 0f);
-                verts[idx1] = new Vector3(c * outerR, s * outerR, 0f);
-                norms[idx0] = Vector3.back;
-                norms[idx1] = Vector3.back;
-                uvs[idx0] = new Vector2(0.5f + c * 0.25f, 0.5f + s * 0.25f);
-                uvs[idx1] = new Vector2(0.5f + c * 0.5f, 0.5f + s * 0.5f);
-            }
-
-            var tris = new int[segs * 6];
-            int t = 0;
-            for (int i = 0; i < segs; i++)
-            {
-                int i0 = i * 2;
-                int i1 = i0 + 1;
-                int i2 = i0 + 2;
-                int i3 = i0 + 3;
-                // Winding facing -Z (toward the player inside the cabin)
-                tris[t++] = i0; tris[t++] = i2; tris[t++] = i1;
-                tris[t++] = i2; tris[t++] = i3; tris[t++] = i1;
-            }
-
-            Mesh mesh = new Mesh { name = Path.GetFileNameWithoutExtension(assetPath) };
-            mesh.vertices = verts;
-            mesh.normals = norms;
-            mesh.uv = uvs;
-            mesh.triangles = tris;
-            mesh.RecalculateBounds();
-
-            Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(assetPath);
-            if (existing != null) AssetDatabase.DeleteAsset(assetPath);
-            AssetDatabase.CreateAsset(mesh, assetPath);
-            AssetDatabase.SaveAssets();
-            return mesh;
         }
 
         private static Mesh CreateOrLoadParabolicDishMesh()

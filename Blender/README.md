@@ -1,26 +1,25 @@
-# Cupola
+# Cupola panorama and floating equipment
 
-[Day](../docs/screenshots/cupola-day.jpg) · [Window detail](../docs/screenshots/cupola-detail.jpg) · [Night](../docs/screenshots/cupola-night.jpg)
+The Unity lobby uses the transparent 8K panorama with a separate normal and LED map. The six pieces of equipment use one mesh each and share the CrewEquipment material. Their motion is relative to the panorama center. The material uses the lobby center and forward axis to dim the equipment toward the rear wall.
 
-The screenshots are Unity Editor renders from the lobby seat using the Mobile quality profile and a separate camera, with no runtime menus. The night check rotates the directional sun by 180 degrees.
+## Rebuild equipment
 
-## Edit and rebake
-
-Open `Cupola.blend` in Blender 5.3. The viewport starts at the player camera. The Earth sphere and rear cabin are lighting proxies. Unity supplies the rotating planet and the rest of the cabin. The dome fits the existing lobby and is not dimensioned from engineering drawings.
-
-Edit the window, strut or pad meshes in place. Keep their `cupola_surface` property, the first UV layer and the Principled materials. UVs at zero select surface grain. Nonzero V selects a label on the atlas. Apply any modifiers before exporting. Save the Blender file in Object Mode. From the Unity project root run
+Run these commands from the Unity project root with Blender, Node.js, librsvg and DejaVu Sans installed.
 
 ```sh
-blender -b Blender/Cupola.blend --python-exit-code 1 -P Blender/bake.py
+blender -b --factory-startup --python-exit-code 1 -P Blender/crew.py
+node Blender/crew-atlas.mjs
 ```
 
-This joins the tagged meshes in memory, bakes diffuse illumination twice with Cycles and replaces `Assets/Spacewalk/Models/ObservationDome.cupola`. Unity imports it as a static mesh through `CupolaImporter.cs`. Keep the asset's meta file. The scene and its builder both reference the same asset. Use `CUPOLA_SAMPLES=8` for a draft. The default is 128.
+The first command writes six OBJ files to `Assets/Spacewalk/Models/Crew`. The second draws the shared 2048 × 2048 texture in `Assets/Spacewalk/Textures/T_CrewEquipment.png`. Keep the Unity meta files so references survive reimport. Tile indices in the mesh generator start at the upper left and run across each row. The shader uses these indices to select metal, glass and display finishes.
 
-The Unity shader blends the Earth pass using the orbital sun direction. The cabin pass stays on. Reflections approximate the planetary disc and strip lights per eye. Adjust Cabin exposure and Earth bounce on `M_ObservationDome`. Moving the lobby relative to Earth requires updating the proxy position in Blender and the disc direction in `Cupola.shader`.
+## Panorama source geometry
+
+The Blender dome and plate atlas remain as source artwork. Unity no longer imports the separate baked dome. The historical bake script targets the retired mesh format.
 
 ## Regenerate geometry
 
-The following command **overwrites Cupola.blend** from the parametric source. Back up hand edits first. Run the bake again afterward.
+The following command **overwrites Cupola.blend** from the parametric source. Back up hand edits first.
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 -P Blender/cupola.py
