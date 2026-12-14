@@ -82,8 +82,12 @@ Shader "Spacewalk/EarthRealistic"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(OUT);
 
                 VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
-                OUT.positionHCS = posInputs.positionCS;
+                // Compress only the projected distance to preserve mobile depth precision.
+                // World-space lighting and the apparent angular diameter stay at metre scale.
+                OUT.positionHCS = mul(UNITY_MATRIX_P, float4(posInputs.positionVS * 0.0005, 1.0));
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
+                // The shared sphere runs eastward when viewed from the inside.
+                OUT.uv.x = 1.0 - OUT.uv.x;
 
                 // Analytical spherical tangent frame for equirectangular normal maps
                 float3 nOS = normalize(IN.normalOS);
@@ -93,7 +97,7 @@ Shader "Spacewalk/EarthRealistic"
                 float3 bOS = normalize(cross(nOS, tOS));
 
                 OUT.normalWS    = TransformObjectToWorldNormal(nOS);
-                OUT.tangentWS   = TransformObjectToWorldDir(tOS);
+                OUT.tangentWS   = TransformObjectToWorldDir(-tOS);
                 OUT.bitangentWS = TransformObjectToWorldDir(bOS);
                 OUT.viewDirWS   = GetWorldSpaceNormalizeViewDir(posInputs.positionWS);
                 return OUT;
@@ -126,7 +130,7 @@ Shader "Spacewalk/EarthRealistic"
                 float ndotlGeo = dot((float3)Ngeo, (float3)L);
                 float ndotlDetail = dot((float3)N, (float3)L);
                 float dayMask = smoothstep(-0.14, 0.24, ndotlGeo);
-                float diffuse = max((float)_NightAmbient, saturate(ndotlDetail) * 1.18 + dayMask * 0.14);
+                float diffuse = max((float)_NightAmbient, saturate(ndotlDetail) * 0.93 + dayMask * 0.09);
 
                 // Smooth ocean sun glint (crisp highlight + soft broad ocean sheen)
                 float3 H = normalize((float3)L + (float3)V);
@@ -142,8 +146,8 @@ Shader "Spacewalk/EarthRealistic"
                 float broadFresnel = pow(invNdotV, (float)_HazePower);
                 float tightLimb = pow(invNdotV, 5.2);
 
-                half3 nadirOceanScatter = half3(0.045, 0.22, 0.56) * oceanMask * (half)(dayMask * 0.78);
-                half3 broadScatter = _HorizonColor.rgb * (half)(broadFresnel * (float)_HazeStrength * dayMask);
+                half3 nadirOceanScatter = half3(0.042, 0.083, 0.145) * oceanMask * (half)(dayMask * 0.78);
+                half3 broadScatter = _HorizonColor.rgb * (half)(broadFresnel * (float)_HazeStrength * 0.56 * dayMask);
                 half3 limbGlow = _LimbRimColor.rgb * (half)(tightLimb * (float)_LimbRimStrength * dayMask);
 
                 // Aerial perspective: blend surface softly toward atmospheric haze right at the grazing horizon
@@ -155,13 +159,24 @@ Shader "Spacewalk/EarthRealistic"
                 float terminatorBand = smoothstep(-0.16, 0.04, ndotlGeo) * smoothstep(0.24, 0.02, ndotlGeo);
                 half3 terminatorGlow = half3(0.92, 0.40, 0.15) * (half)(terminatorBand * 0.11);
 
-                // Night side city lights (strictly restricted to dark side)
-                half3 nightSample = SAMPLE_TEXTURE2D(_NightMap, sampler_NightMap, IN.uv).rgb;
-                half3 cleanLights = saturate((nightSample - 0.09h) * 1.4h);
-                float nightMask = smoothstep(-0.02, -0.26, ndotlGeo);
-                half3 cityLights = cleanLights * half3(1.15, 0.96, 0.72) * _NightStrength * (half)nightMask;
-
-                half3 finalCol = atmosSurface + broadScatter * 0.45h + limbGlow + terminatorGlow + cityLights;
+                // Separate the warm light signal from the blue Black Marble background.
+                // Work in display values so the threshold is consistent on both render paths.
+                half3 night = SAMPLE_TEXTURE2D(_NightMap, sampler_NightMap, IN.uv).rgb;
+                #if !defined(UNITY_COLORSPACE_GAMMA)
+                    night = LinearToSRGB(night);
+                #endif
+                half darkness = 1 - smoothstep(-0.26, 0.06, ndotlGeo);
+                half signal = max(0.h, night.r - night.b * .43h - .007h) * _NightStrength;
+                half lights = signal / (1.h + .56h * signal);
+                half3 cities = half3(1, .62, .23) * lights + half3(0, .16, .21) * lights * lights;
+                half3 moonlit = lerp(half3(.055,.105,.19), half3(.024,.075,.165), oceanMask);
+                moonlit += night.b * half3(.22,.32,.50) + broadFresnel * half3(.025,.075,.16);
+                half3 nightColor = moonlit + cities;
+                #if !defined(UNITY_COLORSPACE_GAMMA)
+                    nightColor = SRGBToLinear(nightColor);
+                #endif
+                half3 finalCol = atmosSurface + broadScatter * .12h + limbGlow * .37h
+                    + terminatorGlow + nightColor * darkness;
                 return half4(finalCol, 1.0);
             }
             ENDHLSL

@@ -105,8 +105,12 @@ Shader "Spacewalk/EarthClouds"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(OUT);
 
                 VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
-                OUT.positionHCS = posInputs.positionCS;
+                // Compress only the projected distance to preserve mobile depth precision.
+                // World-space lighting and the apparent angular diameter stay at metre scale.
+                OUT.positionHCS = mul(UNITY_MATRIX_P, float4(posInputs.positionVS * 0.0005, 1.0));
                 OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
+                // The shared sphere runs eastward when viewed from the inside.
+                OUT.uv.x = 1.0 - OUT.uv.x;
                 OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 OUT.viewDirWS = GetWorldSpaceNormalizeViewDir(posInputs.positionWS);
                 OUT.posOS = IN.positionOS.xyz;
@@ -128,18 +132,19 @@ Shader "Spacewalk/EarthClouds"
 
                 // Softly feather cloud edges while preserving solid storm cores
                 float edgeMask = smoothstep(0.02, 0.38, baseAlpha) * smoothstep(0.96, 0.45, baseAlpha);
-                float smoothAlpha = saturate(baseAlpha + (fbm - 0.5) * (float)_DetailStrength * edgeMask);
+                float fine = SAMPLE_TEXTURE2D(_BaseMap, sampler_LinearRepeat, IN.uv * 41.0).a;
+                float smoothAlpha = saturate(baseAlpha + (fine - 0.28) * 0.5 * edgeMask + (fbm - 0.5) * (float)_DetailStrength * edgeMask);
                 // Gentle contrast curve for silky photographic cloud wisps
-                smoothAlpha = smoothstep(0.02, 0.96, smoothAlpha);
+                smoothAlpha = smoothstep(0.01, 0.79, smoothAlpha);
 
                 half3 N = normalize(IN.normalWS);
                 half3 V = normalize(IN.viewDirWS);
                 Light mainLight = GetMainLight();
                 half3 L = normalize(mainLight.direction);
-                half3 sunCol = mainLight.color / max(max(mainLight.color.r, max(mainLight.color.g, mainLight.color.b)), 1.0h) * 1.05h;
+                half3 sunCol = mainLight.color / max(max(mainLight.color.r, max(mainLight.color.g, mainLight.color.b)), 1.0h) * 1.0h;
                 float ndotl = dot((float3)N, (float3)L);
                 float dayMask = smoothstep(-0.14, 0.32, ndotl);
-                half lit = max(_Ambient, (half)(dayMask * 1.05));
+                half lit = max(_Ambient, (half)(dayMask * 0.93));
 
                 // Subtle cloud relief / self-shadowing from sun direction
                 float2 sunStep = float2(0.00045, 0.00028);
@@ -167,6 +172,13 @@ Shader "Spacewalk/EarthClouds"
                 float edgeSoften = smoothstep(0.0, 0.065, ndotv);
                 half finalAlpha = (half)saturate(smoothAlpha * (float)_BaseColor.a * edgeSoften);
 
+                // Keep moonlit cloud structure visible while letting cities shine through.
+                half3 moonlight = half3(.24, .33, .47) * (.8h + .3h * relief);
+                #if !defined(UNITY_COLORSPACE_GAMMA)
+                    moonlight = SRGBToLinear(moonlight);
+                #endif
+                col += moonlight * (1 - dayMask);
+                finalAlpha *= lerp(.62h, 1.h, dayMask);
                 return half4(col, finalAlpha);
             }
             ENDHLSL

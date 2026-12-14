@@ -7,10 +7,7 @@ using UnityEngine;
 namespace Spacewalk.Editor
 {
     /// <summary>
-    /// Builds the 7-window ISS Cupola observation dome lobby crammed with authentic
-    /// spacecraft devices, camera rigs, khaki stowage bags, Robotics Workstation (RWS),
-    /// avionics payload racks, rugged laptops, cables/hoses, blue anodized handrails,
-    /// and crew furniture.
+    /// Assembles the baked Blender dome, cabin equipment and lobby controls.
     ///
     /// Also generates crisp 1024x1024 procedural PBR textures into Assets/Spacewalk/Textures/
     /// whenever those PNGs do not yet exist (so dropping in Nano Banana 3 textures with the
@@ -188,7 +185,7 @@ namespace Spacewalk.Editor
             {
                 mat.SetTexture("_BaseMap", LoadTex(TexAcousticWallAlbedo));
                 mat.SetTextureScale("_BaseMap", new Vector2(5f, 2.5f));
-                mat.SetColor("_BaseColor", new Color(0.90f, 0.91f, 0.93f));
+                mat.SetColor("_BaseColor", new Color(0.43f, 0.4f, 0.38f));
                 mat.SetFloat("_Metallic", 0.08f);
                 mat.SetFloat("_Smoothness", 0.24f);
             });
@@ -237,129 +234,30 @@ namespace Spacewalk.Editor
             const float cabinRadius = 2.15f;
             const float rearZ = -2.60f;
             const float cupolaBaseZ = 1.50f;
-            const float cupolaFrontZ = 2.82f;
-            const float hexBaseR = 2.24f;
-            const float hexFrontR = 1.46f;
-            const float centralWindowR = 0.86f;
-
             // 1. Rear Pressurized Cylindrical Module (Z from -2.60 to +1.50)
             float cylLen = cupolaBaseZ - rearZ;
             Mesh cylMesh = CreateInwardCylinderMesh(cabinRadius, cylLen, 48, $"{ModelDir}/CupolaRearCabinShell.asset");
             GameObject cylGo = CreateMeshObj("CabinRearCylinderHull", lobbyRoot.transform, cylMesh, m.acousticWall);
             cylGo.transform.localPosition = new Vector3(0f, 0f, (rearZ + cupolaBaseZ) * 0.5f);
 
-            // 2. Iconic 7-Window ISS Cupola Dome (6 trapezoidal side windows + 1 circular front window)
-            GameObject cupolaGroup = new GameObject("ISS_CupolaDome");
-            cupolaGroup.transform.SetParent(lobbyRoot.transform, false);
+            // The Cycles bake and pressure stack live in the imported mesh.
+            var dome = AssetDatabase.LoadAssetAtPath<Mesh>($"{ModelDir}/ObservationDome.cupola");
+            if (dome == null || Shader.Find("Spacewalk/Cupola") == null)
+                throw new System.InvalidOperationException("Cupola mesh or shader has not imported.");
+            var finish = CreateOrUpdateMat("M_ObservationDome", "Spacewalk/Cupola",
+                mat => mat.SetTexture("_Plates", LoadTex("T_CupolaPlates.png")));
+            GameObject cupolaGroup = CreateMeshObj("ISS_CupolaDome", lobbyRoot.transform, dome, finish);
 
-            Mesh adapterMesh = CreateCylinderToHexAdapterMesh(cabinRadius, hexBaseR, cupolaBaseZ, 48, $"{ModelDir}/CupolaAdapterRing.asset");
-            CreateMeshObj("CupolaBaseAdapterRing", cupolaGroup.transform, adapterMesh, m.cupolaFrame);
-
-            Mesh sideFrameMesh = CreateCupolaSideWindowsMesh(hexBaseR, cupolaBaseZ, hexFrontR, cupolaFrontZ, 0.19f, 0.17f, $"{ModelDir}/CupolaSideFrames.asset");
-            CreateMeshObj("CupolaSideWindowFrames", cupolaGroup.transform, sideFrameMesh, m.cupolaFrame);
-
-            Mesh sideSleevesMesh = CreateCupolaSideWindowSleevesMesh(hexBaseR, cupolaBaseZ, hexFrontR, cupolaFrontZ, 0.19f, 0.17f, 0.18f, $"{ModelDir}/CupolaSideSleeves.asset");
-            CreateMeshObj("CupolaSideWindowSleeves", cupolaGroup.transform, sideSleevesMesh, m.cupolaSleeve);
-
-            Mesh frontPlateMesh = CreateCupolaFrontHexPlateMesh(hexFrontR, centralWindowR, cupolaFrontZ, $"{ModelDir}/CupolaFrontHexPlate.asset");
-            CreateMeshObj("CupolaFrontHexPlate", cupolaGroup.transform, frontPlateMesh, m.cupolaFrame);
-
-            // Central circular viewport stepped metallic pressure ring + warm bronze inner seal + deep sleeve + 48 bolts + 6 shutter actuators
-            Mesh centralSleeveMesh = CreateInwardCylinderMesh(centralWindowR, 0.24f, 48, $"{ModelDir}/CupolaCentralSleeve.asset");
-            GameObject centralSleeveGo = CreateMeshObj("CentralViewportSleeve", cupolaGroup.transform, centralSleeveMesh, m.cupolaSleeve);
-            centralSleeveGo.transform.localPosition = new Vector3(0f, 0f, cupolaFrontZ + 0.08f);
-
-            // Warm bronze/gold inner pressure seal ring (signature highlight in render 4!)
-            Mesh bronzeSealMesh = CreateInwardCylinderMesh(centralWindowR - 0.008f, 0.055f, 48, $"{ModelDir}/CupolaCentralBronzeSeal.asset");
-            GameObject bronzeSealGo = CreateMeshObj("CentralViewportBronzeSeal", cupolaGroup.transform, bronzeSealMesh, m.bronzeRing);
-            bronzeSealGo.transform.localPosition = new Vector3(0f, 0f, cupolaFrontZ + 0.02f);
-
-            Mesh bezelRingMesh = CreateAnnularRingMesh(centralWindowR + 0.15f, centralWindowR - 0.01f, 48, $"{ModelDir}/CupolaCentralBezel.asset");
-            GameObject bezelGo = CreateMeshObj("CentralViewportBezel", cupolaGroup.transform, bezelRingMesh, m.cupolaSleeve);
-            bezelGo.transform.localPosition = new Vector3(0f, 0f, cupolaFrontZ - 0.022f);
-
-            // 48 dense socket-head bolts around the central circular window (matching clay renders 1-4)
-            for (int i = 0; i < 48; i++)
-            {
-                float ang = i * (360f / 48f) * Mathf.Deg2Rad;
-                Vector3 bp = new Vector3(
-                    Mathf.Cos(ang) * (centralWindowR + 0.08f),
-                    Mathf.Sin(ang) * (centralWindowR + 0.08f),
-                    cupolaFrontZ - 0.034f);
-                GameObject bolt = Prim(PrimitiveType.Cylinder, $"CentralBolt_{i}", cupolaGroup.transform, bp, new Vector3(0.020f, 0.014f, 0.020f), m.silverMetal);
-                bolt.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            }
-
-            // 6 radial cylindrical manual shutter-actuator barrels at hexagon vertices (30, 90, 150, 210, 270, 330 deg)
-            for (int i = 0; i < 6; i++)
-            {
-                float deg = 30f + i * 60f;
-                float rad = deg * Mathf.Deg2Rad;
-                Vector3 dir = new Vector3(Mathf.Cos(rad), Mathf.Sin(rad), 0f);
-                Vector3 kp = dir * (centralWindowR + 0.14f) + new Vector3(0f, 0f, cupolaFrontZ - 0.075f);
-                GameObject act = new GameObject($"ShutterActuator_{i}");
-                act.transform.SetParent(cupolaGroup.transform, false);
-                act.transform.localPosition = kp;
-                act.transform.localRotation = Quaternion.Euler(0f, 0f, deg - 90f);
-
-                Prim(PrimitiveType.Cube, "MountBlock", act.transform, new Vector3(0f, 0.04f, 0.03f), new Vector3(0.09f, 0.09f, 0.06f), m.cupolaFrame);
-                Prim(PrimitiveType.Cylinder, "ActuatorBarrel", act.transform, new Vector3(0f, -0.02f, -0.01f), new Vector3(0.052f, 0.075f, 0.052f), m.silverMetal);
-                Prim(PrimitiveType.Cylinder, "EndCap", act.transform, new Vector3(0f, -0.095f, -0.01f), new Vector3(0.058f, 0.012f, 0.058f), m.cupolaSleeve);
-
-                // Small white NASA stencil placard (CUP1_W1..W6)
-                Vector3 tabPos = new Vector3(Mathf.Cos(rad + 0.30f) * (centralWindowR + 0.24f), Mathf.Sin(rad + 0.30f) * (centralWindowR + 0.24f), cupolaFrontZ - 0.022f);
-                GameObject tab = Prim(PrimitiveType.Cube, $"CupolaStencil_{i}", cupolaGroup.transform, tabPos, new Vector3(0.11f, 0.030f, 0.008f), m.whiteLens);
-                tab.transform.localRotation = Quaternion.Euler(0f, 0f, deg + 90f);
-            }
-
-            // Milled vertical structural ribbing inside all 6 recessed trapezoidal window sleeves (renders 1-4!)
-            BuildTrapezoidalWindowRibs(cupolaGroup.transform, hexBaseR, cupolaBaseZ, hexFrontR, cupolaFrontZ, 0.19f, 0.17f, m);
-
-            // 3. Blue Anodized IVA Handrails along all 6 Cupola diagonal mullions AND hexagonal base perimeter (fisheye photo!)
-            for (int i = 0; i < 6; i++)
-            {
-                float ang = (30f + i * 60f) * Mathf.Deg2Rad;
-                Vector3 pBase = new Vector3(Mathf.Cos(ang) * (hexBaseR - 0.14f), Mathf.Sin(ang) * (hexBaseR - 0.14f), cupolaBaseZ + 0.12f);
-                Vector3 pFront = new Vector3(Mathf.Cos(ang) * (hexFrontR - 0.08f), Mathf.Sin(ang) * (hexFrontR - 0.08f), cupolaFrontZ - 0.10f);
-                Vector3 mid = (pBase + pFront) * 0.5f;
-                Vector3 dir = (pFront - pBase).normalized;
-                float len = Vector3.Distance(pBase, pFront) * 0.72f;
-                Vector3 inward = new Vector3(-Mathf.Cos(ang), -Mathf.Sin(ang), 0f).normalized;
-
-                BuildBlueHandrail(cupolaGroup.transform, $"CupolaMullionRail_{i}", mid + inward * 0.055f, dir, inward, len, m);
-
-                // Hexagonal base perimeter blue handrail segment (visible ringing the base in the fisheye photo!)
-                Vector3 bA = HexVertex(i, hexBaseR - 0.12f, cupolaBaseZ + 0.04f);
-                Vector3 bB = HexVertex(i + 1, hexBaseR - 0.12f, cupolaBaseZ + 0.04f);
-                Vector3 bMid = (bA + bB) * 0.5f;
-                Vector3 bInward = new Vector3(-bMid.x, -bMid.y, 0f).normalized;
-                BuildBlueHandrail(cupolaGroup.transform, $"CupolaBaseRingRail_{i}", bMid + bInward * 0.06f, (bB - bA).normalized, bInward, Vector3.Distance(bA, bB) * 0.62f, m);
-            }
-
-            // 4. Two Sculpted Rounded-Rectangle Padded Khaki Cushions on lower-left arc (exact match to renders 1-4!)
-            BuildCurvedCupolaStowageBag(cupolaGroup.transform, centralWindowR + 0.12f, cupolaFrontZ - 0.11f, m);
-
-            // 5. Dual S-Curved Coolant/Pressure Pipes (upper-right ~45 deg & lower-right ~325 deg, exact match to renders 1-4!)
-            BuildCentralWindowHoseAssembly(cupolaGroup.transform, centralWindowR + 0.14f, cupolaFrontZ - 0.08f, m);
-
-            // 6. Articulated Cinema Camera on Manfrotto Arm (upper-right) + Giant Black 800mm Telephoto Lens (upper-left, fisheye!)
-            BuildManfrottoCinemaCameraRig(cupolaGroup.transform, new Vector3(0.88f, 0.88f, 2.26f), m);
-            BuildNasaTelephotoCameraRig(cupolaGroup.transform, new Vector3(-0.92f, 0.86f, 2.20f), m);
-            BuildGiantFisheyeTelephotoLens(cupolaGroup.transform, new Vector3(-1.42f, 0.92f, 1.56f), m);
-            BuildOverheadBraidedOrangeHose(cupolaGroup.transform, new Vector3(0.18f, 1.44f, 1.88f), m);
-
-            // 8. External Docked Spacecraft & Solar Panel visible outside the lower-right Cupola window (reference photo!)
+            // External Docked Spacecraft & Solar Panel visible outside the lower-right Cupola window (reference photo!)
             BuildExternalDockedModuleProp(cupolaGroup.transform, new Vector3(2.85f, -1.75f, 5.10f), m);
 
-            // 9. Floor Decking (Perforated Grating) + Structural Ribs + Blue/Yellow Foot Restraints
+            // Floor Decking (Perforated Grating) + Structural Ribs + Blue/Yellow Foot Restraints
             GameObject deckGroup = new GameObject("DeckAndStructure");
             deckGroup.transform.SetParent(lobbyRoot.transform, false);
 
-            Prim(PrimitiveType.Cube, "CabinFloorDeck", deckGroup.transform, new Vector3(0f, -1.36f, -0.45f), new Vector3(2.85f, 0.08f, 4.35f), m.deckGrate);
-            // Starts cleanly at z = +1.726 (just past CabinFloorDeck's +1.725 edge) to prevent coplanar z-fighting.
-            Prim(PrimitiveType.Cube, "CupolaFloorExtension", deckGroup.transform, new Vector3(0f, -1.36f, 2.058f), new Vector3(2.10f, 0.08f, 0.664f), m.deckGrate);
-            Prim(PrimitiveType.Cube, "FloorRail_L", deckGroup.transform, new Vector3(-0.52f, -1.31f, -0.35f), new Vector3(0.06f, 0.025f, 4.20f), m.silverMetal);
-            Prim(PrimitiveType.Cube, "FloorRail_R", deckGroup.transform, new Vector3(0.52f, -1.31f, -0.35f), new Vector3(0.06f, 0.025f, 4.20f), m.silverMetal);
+            Prim(PrimitiveType.Cube, "CabinFloorDeck", deckGroup.transform, new Vector3(0f, -1.36f, -0.9f), new Vector3(2.85f, 0.08f, 3.4f), m.deckGrate);
+            Prim(PrimitiveType.Cube, "FloorRail_L", deckGroup.transform, new Vector3(-0.52f, -1.31f, -0.85f), new Vector3(0.06f, 0.025f, 3.2f), m.silverMetal);
+            Prim(PrimitiveType.Cube, "FloorRail_R", deckGroup.transform, new Vector3(0.52f, -1.31f, -0.85f), new Vector3(0.06f, 0.025f, 3.2f), m.silverMetal);
 
             // Crew Foot Restraint Loops bolted to the deck
             BuildCrewFootRestraint(deckGroup.transform, "FootRestraint_FrontL", new Vector3(-0.34f, -1.30f, 0.65f), 14f, m);
@@ -391,10 +289,10 @@ namespace Spacewalk.Editor
             BuildCableBundle(deckGroup.transform, "LowerCableLoom_L", new Vector3(-1.46f, -1.24f, -2.35f), new Vector3(-1.26f, -1.24f, 1.55f), m);
             BuildCableBundle(deckGroup.transform, "LowerCableLoom_R", new Vector3(1.46f, -1.24f, -2.35f), new Vector3(1.26f, -1.24f, 1.55f), m);
 
-            // 10. Cupola Robotics Workstation (RWS) Console tucked below the central window
-            BuildRoboticsWorkstationConsole(lobbyRoot.transform, new Vector3(0f, -1.04f, 1.94f), m);
+            // Cupola Robotics Workstation (RWS) Console tucked below the central window
+            BuildRoboticsWorkstationConsole(lobbyRoot.transform, new Vector3(0.69f, -1.04f, 0.47f), m);
 
-            // 11. Crammed Side Avionics Payload Racks (ISPRs), Fold-Out Desks, Laptops, and Cargo Bags
+            // Crammed Side Avionics Payload Racks (ISPRs), Fold-Out Desks, Laptops, and Cargo Bags
             GameObject clutterGroup = new GameObject("CrammedDevicesAndFurniture");
             clutterGroup.transform.SetParent(lobbyRoot.transform, false);
 
@@ -410,7 +308,7 @@ namespace Spacewalk.Editor
             // 3 Articulated Ruggedized ISS Laptops on swing arms
             BuildMountedLaptop(clutterGroup.transform, "ISS_Laptop_LeftMid", new Vector3(-1.42f, -0.26f, -0.42f), new Vector3(0f, 68f, 0f), m);
             BuildMountedLaptop(clutterGroup.transform, "ISS_Laptop_RightMid", new Vector3(1.42f, -0.22f, -0.38f), new Vector3(0f, -68f, 0f), m);
-            BuildMountedLaptop(clutterGroup.transform, "ISS_Laptop_RWS_Aux", new Vector3(-0.78f, -0.78f, 1.56f), new Vector3(0f, 34f, 0f), m);
+            BuildMountedLaptop(clutterGroup.transform, "ISS_Laptop_RWS_Aux", new Vector3(-0.83f, -0.8f, 0.55f), new Vector3(0f, 34f, 0f), m);
 
             // Fold-Out Crew Workstation Desks with crammed tools, lens case, tablet, headset, and drink pouches
             BuildCrewWorkstationDesk(clutterGroup.transform, "WorkstationDesk_Left", new Vector3(-1.38f, -0.76f, -1.32f), 90f, m);
@@ -433,13 +331,13 @@ namespace Spacewalk.Editor
             BuildBlueHandrail(clutterGroup.transform, "WallBlueRail_L", new Vector3(-1.62f, -0.56f, -0.10f), Vector3.forward, Vector3.right, 1.50f, m);
             BuildBlueHandrail(clutterGroup.transform, "WallBlueRail_R", new Vector3(1.62f, -0.56f, -0.10f), Vector3.forward, Vector3.left, 1.50f, m);
 
-            // 12. Rear Airlock Bulkhead + Hatch + Fire Extinguisher + Medical Kit + ECLSS Manifold + Stowed Helmet
+            // Rear Airlock Bulkhead + Hatch + Fire Extinguisher + Medical Kit + ECLSS Manifold + Stowed Helmet
             BuildRearAirlockBulkhead(lobbyRoot.transform, cabinRadius, rearZ, m);
 
             // 12b. Free-Floating 0-G Props (drifting, tumbling, bouncing softly in microgravity!)
             BuildZeroGFloatingProps(lobbyRoot.transform, m);
 
-            // 13. Balanced Interior Lighting (Overhead Cabin Key + Crisp Earthshine Fill from Cupola)
+            // Balanced Interior Lighting (Overhead Cabin Key + Crisp Earthshine Fill from Cupola)
             GameObject keyLightGo = new GameObject("CabinCeilingLight");
             keyLightGo.transform.SetParent(lobbyRoot.transform, false);
             keyLightGo.transform.localPosition = new Vector3(0f, 1.55f, -0.35f);
@@ -447,7 +345,7 @@ namespace Spacewalk.Editor
             keyLight.type = LightType.Point;
             keyLight.range = 8.5f;
             keyLight.intensity = 1.45f;
-            keyLight.color = new Color(0.95f, 0.97f, 1.0f);
+            keyLight.color = new Color(1.0f, 0.79f, 0.59f);
             keyLight.shadows = LightShadows.None;
 
             GameObject cupolaEarthshineGo = new GameObject("CupolaEarthshineLight");
@@ -467,7 +365,7 @@ namespace Spacewalk.Editor
             rearFill.type = LightType.Point;
             rearFill.range = 5.0f;
             rearFill.intensity = 0.85f;
-            rearFill.color = new Color(1.0f, 0.93f, 0.84f);
+            rearFill.color = new Color(1.0f, 0.74f, 0.52f);
             rearFill.shadows = LightShadows.None;
 
             // Disable shadow casting & receiving across all lobby geometry to prevent shadow map flickering
@@ -477,7 +375,7 @@ namespace Spacewalk.Editor
                 r.receiveShadows = false;
             }
 
-            // 14. Player Spawn Slot & Preserved Left/Right VR UI Mounts
+            // Player Spawn Slot & Preserved Left/Right VR UI Mounts
             GameObject slotGo = new GameObject("LobbyPlayerSlot");
             slotGo.transform.SetParent(lobbyRoot.transform, false);
             slotGo.transform.localPosition = new Vector3(0f, 0f, -0.45f);
@@ -520,220 +418,6 @@ namespace Spacewalk.Editor
                     .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
                 Prim(PrimitiveType.Cube, s < 0 ? "Standoff_A" : "Standoff_B", root.transform, new Vector3(0f, -0.035f, s * endZ), new Vector3(0.032f, 0.07f, 0.045f), m.silverMetal);
             }
-        }
-
-        private static void BuildCurvedCupolaStowageBag(Transform parent, float ringRadius, float zPos, CupolaMaterials m)
-        {
-            GameObject bagGroup = new GameObject("CupolaCurvedStowageBag");
-            bagGroup.transform.SetParent(parent, false);
-
-            // Two sculpted plump rounded-rectangle padded cushions along lower-left arc (192° and 236°, matching renders 1-4!)
-            float[] segAngles = { 192f, 236f };
-            float[] segLengths = { 0.42f, 0.44f };
-            for (int i = 0; i < segAngles.Length; i++)
-            {
-                float rad = segAngles[i] * Mathf.Deg2Rad;
-                Vector3 pos = new Vector3(Mathf.Cos(rad) * ringRadius, Mathf.Sin(rad) * ringRadius, zPos);
-                GameObject seg = new GameObject($"CupolaBolsterCushion_{i}");
-                seg.transform.SetParent(bagGroup.transform, false);
-                seg.transform.localPosition = pos;
-                seg.transform.localRotation = Quaternion.Euler(0f, 0f, segAngles[i] + 90f);
-
-                // Plump rounded cushion body
-                Prim(PrimitiveType.Cube, "CushionCore", seg.transform, Vector3.zero, new Vector3(segLengths[i] * 0.86f, 0.20f, 0.15f), m.cargoBag);
-                Prim(PrimitiveType.Capsule, "CushionTopRoll", seg.transform, new Vector3(0f, 0.08f, 0f), new Vector3(0.11f, segLengths[i] * 0.46f, 0.14f), m.cargoBag)
-                    .transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                Prim(PrimitiveType.Capsule, "CushionBotRoll", seg.transform, new Vector3(0f, -0.08f, 0f), new Vector3(0.11f, segLengths[i] * 0.46f, 0.14f), m.cargoBag)
-                    .transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-                // Dark seam piping & Velcro mounting strap
-                Prim(PrimitiveType.Cube, "Strap", seg.transform, new Vector3(0f, 0f, -0.01f), new Vector3(0.030f, 0.23f, 0.17f), m.blackStrap);
-                Prim(PrimitiveType.Cube, "Buckle", seg.transform, new Vector3(0f, 0f, -0.092f), new Vector3(0.042f, 0.042f, 0.018f), m.silverMetal);
-            }
-        }
-
-        private static void BuildCentralWindowHoseAssembly(Transform parent, float ringRadius, float zPos, CupolaMaterials m)
-        {
-            GameObject hoseGroup = new GameObject("CupolaDualPipeAssemblies");
-            hoseGroup.transform.SetParent(parent, false);
-
-            // Dual S-curved coolant/vent pipes emerging from bolted manifold blocks at upper-right (46°) & lower-right (326°), matching renders 1-4!
-            BuildSingleSCurvedPipe(hoseGroup.transform, "UpperRightPipe", 46f, ringRadius, zPos, 1f, m);
-            BuildSingleSCurvedPipe(hoseGroup.transform, "LowerRightPipe", 326f, ringRadius, zPos, -1f, m);
-        }
-
-        private static void BuildSingleSCurvedPipe(Transform parent, string name, float deg, float ringRadius, float zPos, float ySign, CupolaMaterials m)
-        {
-            float rad = deg * Mathf.Deg2Rad;
-            Vector3 dir = new Vector3(Mathf.Cos(rad), Mathf.Sin(rad), 0f);
-            Vector3 perp = new Vector3(-dir.y, dir.x, 0f) * ySign;
-            Vector3 basePos = dir * ringRadius + new Vector3(0f, 0f, zPos);
-
-            GameObject pipe = new GameObject(name);
-            pipe.transform.SetParent(parent, false);
-
-            // Bolted rectangular manifold block on the circular ring
-            GameObject block = Prim(PrimitiveType.Cube, "ManifoldBlock", pipe.transform, basePos + new Vector3(0f, 0f, 0.03f), new Vector3(0.11f, 0.11f, 0.07f), m.cupolaFrame);
-            block.transform.localRotation = Quaternion.Euler(0f, 0f, deg);
-            Prim(PrimitiveType.Cylinder, "PortCollar", pipe.transform, basePos + new Vector3(0f, 0f, -0.02f), new Vector3(0.056f, 0.03f, 0.056f), m.silverMetal)
-                .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-
-            // Smooth S-curve waypoints snaking outward to the mullion wall
-            Vector3[] pts =
-            {
-                basePos + new Vector3(0f, 0f, -0.045f),
-                basePos + dir * 0.16f + perp * 0.05f + new Vector3(0f, 0f, -0.07f),
-                basePos + dir * 0.30f - perp * 0.04f + new Vector3(0f, 0f, -0.14f),
-                basePos + dir * 0.48f + perp * 0.03f + new Vector3(0f, 0f, -0.26f),
-                basePos + dir * 0.64f + new Vector3(0f, 0f, -0.40f)
-            };
-            for (int i = 0; i < pts.Length - 1; i++)
-            {
-                Vector3 a = pts[i];
-                Vector3 b = pts[i + 1];
-                GameObject seg = Prim(PrimitiveType.Cylinder, $"PipeSeg_{i}", pipe.transform, (a + b) * 0.5f, new Vector3(0.032f, Vector3.Distance(a, b) * 0.54f, 0.032f), i < 2 ? m.silverMetal : m.blueHose);
-                seg.transform.localRotation = Quaternion.FromToRotation(Vector3.up, (b - a).normalized);
-                Prim(PrimitiveType.Sphere, $"PipeJoint_{i}", pipe.transform, b, Vector3.one * 0.036f, i < 2 ? m.silverMetal : m.blueHose);
-            }
-            Prim(PrimitiveType.Cube, "WallFeedthrough", pipe.transform, pts[pts.Length - 1], new Vector3(0.075f, 0.075f, 0.05f), m.cupolaSleeve);
-        }
-
-        private static void BuildGiantFisheyeTelephotoLens(Transform parent, Vector3 localPos, CupolaMaterials m)
-        {
-            // Signature massive matte-black Nikon 800mm telephoto lens strapped to the upper-left Cupola wall (fisheye photo!)
-            GameObject lens = new GameObject("GiantTelephotoLens_UpperLeft");
-            lens.transform.SetParent(parent, false);
-            lens.transform.localPosition = localPos;
-            lens.transform.localRotation = Quaternion.Euler(28f, 36f, -42f);
-
-            Prim(PrimitiveType.Cylinder, "MainBarrel", lens.transform, Vector3.zero, new Vector3(0.19f, 0.28f, 0.19f), m.cameraBody);
-            Prim(PrimitiveType.Cylinder, "FocusRing_1", lens.transform, new Vector3(0f, 0.08f, 0f), new Vector3(0.205f, 0.06f, 0.205f), m.cupolaSleeve);
-            Prim(PrimitiveType.Cylinder, "FocusRing_2", lens.transform, new Vector3(0f, -0.09f, 0f), new Vector3(0.202f, 0.045f, 0.202f), m.cupolaSleeve);
-            Prim(PrimitiveType.Cylinder, "SilverMountRing", lens.transform, new Vector3(0f, -0.26f, 0f), new Vector3(0.15f, 0.03f, 0.15f), m.silverMetal);
-            Prim(PrimitiveType.Cylinder, "LensHood", lens.transform, new Vector3(0f, 0.30f, 0f), new Vector3(0.21f, 0.10f, 0.21f), m.cameraBody);
-            Prim(PrimitiveType.Cube, "VelcroMountStrap", lens.transform, new Vector3(0f, 0f, 0.11f), new Vector3(0.24f, 0.045f, 0.04f), m.blackStrap);
-        }
-
-        private static void BuildOverheadBraidedOrangeHose(Transform parent, Vector3 localPos, CupolaMaterials m)
-        {
-            // Braided silver + bright orange-sleeved umbilical cable looping across the upper Cupola (fisheye photo!)
-            GameObject hose = new GameObject("OverheadBraidedOrangeHose");
-            hose.transform.SetParent(parent, false);
-            hose.transform.localPosition = localPos;
-
-            Vector3[] pts =
-            {
-                new Vector3(-0.34f, 0.12f, -0.06f),
-                new Vector3(-0.14f, -0.05f, 0.04f),
-                new Vector3(0.08f, -0.08f, 0.08f),
-                new Vector3(0.32f, 0.04f, 0.02f),
-                new Vector3(0.54f, 0.14f, -0.08f)
-            };
-            for (int i = 0; i < pts.Length - 1; i++)
-            {
-                Vector3 a = pts[i];
-                Vector3 b = pts[i + 1];
-                Material segMat = (i == 2) ? m.orangeSleeve : m.silverMetal;
-                GameObject seg = Prim(PrimitiveType.Cylinder, $"BraidSeg_{i}", hose.transform, (a + b) * 0.5f, new Vector3(0.036f, Vector3.Distance(a, b) * 0.53f, 0.036f), segMat);
-                seg.transform.localRotation = Quaternion.FromToRotation(Vector3.up, (b - a).normalized);
-            }
-        }
-
-        private static void BuildTrapezoidalWindowRibs(Transform parent, float rBase, float zBase, float rFront, float zFront, float insetU, float insetV, CupolaMaterials m)
-        {
-            GameObject ribsRoot = new GameObject("TrapezoidalWindowMilledRibs");
-            ribsRoot.transform.SetParent(parent, false);
-
-            for (int f = 0; f < 6; f++)
-            {
-                Vector3 b0 = HexVertex(f, rBase, zBase);
-                Vector3 b1 = HexVertex(f + 1, rBase, zBase);
-                Vector3 t0 = HexVertex(f, rFront, zFront);
-                Vector3 t1 = HexVertex(f + 1, rFront, zFront);
-
-                Vector3 faceCenter = (b0 + b1 + t0 + t1) * 0.25f;
-                Vector3 outward = (faceCenter - new Vector3(0f, 0f, (zBase + zFront) * 0.5f - 0.35f)).normalized;
-
-                Vector3 wb0 = Vector3.Lerp(Vector3.Lerp(b0, b1, insetU), Vector3.Lerp(t0, t1, insetU), insetV);
-                Vector3 wb1 = Vector3.Lerp(Vector3.Lerp(b0, b1, 1f - insetU), Vector3.Lerp(t0, t1, 1f - insetU), insetV);
-                Vector3 wt0 = Vector3.Lerp(Vector3.Lerp(b0, b1, insetU), Vector3.Lerp(t0, t1, insetU), 1f - insetV);
-                Vector3 wt1 = Vector3.Lerp(Vector3.Lerp(b0, b1, 1f - insetU), Vector3.Lerp(t0, t1, 1f - insetU), 1f - insetV);
-
-                Vector3 edgeRight = (wb1 - wb0).normalized;
-                Vector3 edgeUp = (wt0 - wb0).normalized;
-                Quaternion faceRot = Quaternion.LookRotation(outward, edgeUp);
-
-                // 9 milled vertical structural ribs along the outer-base edge of each window recess (renders 1-4!)
-                for (int r = 1; r <= 9; r++)
-                {
-                    float t = Mathf.Lerp(0.14f, 0.86f, (r - 1f) / 8f);
-                    Vector3 posBase = Vector3.Lerp(wb0, wb1, t) + outward * 0.085f + edgeUp * 0.018f;
-                    GameObject rib = Prim(PrimitiveType.Cube, $"Win{f}_RibB_{r}", ribsRoot.transform, posBase, new Vector3(0.018f, 0.036f, 0.14f), m.cupolaSleeve);
-                    rib.transform.localRotation = faceRot;
-
-                    Vector3 posTop = Vector3.Lerp(wt0, wt1, t) + outward * 0.085f - edgeUp * 0.018f;
-                    GameObject ribT = Prim(PrimitiveType.Cube, $"Win{f}_RibT_{r}", ribsRoot.transform, posTop, new Vector3(0.016f, 0.030f, 0.14f), m.cupolaSleeve);
-                    ribT.transform.localRotation = faceRot;
-                }
-            }
-        }
-
-        private static void BuildManfrottoCinemaCameraRig(Transform parent, Vector3 mountPos, CupolaMaterials m)
-        {
-            GameObject rig = new GameObject("ManfrottoCinemaCameraRig");
-            rig.transform.SetParent(parent, false);
-            rig.transform.localPosition = mountPos;
-
-            // Clamp + articulated Manfrotto magic arm with silver locking discs
-            Prim(PrimitiveType.Cube, "MullionClamp", rig.transform, new Vector3(0.14f, 0.06f, -0.08f), new Vector3(0.07f, 0.09f, 0.09f), m.cameraBody);
-            GameObject arm1 = Prim(PrimitiveType.Cylinder, "ManfrottoArm_1", rig.transform, new Vector3(0.05f, 0.08f, -0.14f), new Vector3(0.026f, 0.14f, 0.026f), m.cameraBody);
-            arm1.transform.localRotation = Quaternion.Euler(22f, 0f, 75f);
-            Prim(PrimitiveType.Cylinder, "ElbowLockDisc", rig.transform, new Vector3(-0.08f, 0.12f, -0.18f), new Vector3(0.068f, 0.024f, 0.068f), m.silverMetal);
-            GameObject arm2 = Prim(PrimitiveType.Cylinder, "ManfrottoArm_2", rig.transform, new Vector3(-0.08f, 0.03f, -0.12f), new Vector3(0.024f, 0.11f, 0.024f), m.cameraBody);
-            arm2.transform.localRotation = Quaternion.Euler(30f, 0f, 12f);
-
-            // Cinema camera chassis (RED/Nikon-style) aimed slightly downward/outward through the right/central window
-            GameObject cam = new GameObject("CinemaCameraBody");
-            cam.transform.SetParent(rig.transform, false);
-            cam.transform.localPosition = new Vector3(-0.06f, -0.08f, -0.02f);
-            cam.transform.localRotation = Quaternion.Euler(14f, 22f, -12f);
-
-            Prim(PrimitiveType.Cube, "BodyChassis", cam.transform, Vector3.zero, new Vector3(0.18f, 0.16f, 0.24f), m.cameraBody);
-            Prim(PrimitiveType.Cube, "TopHandle", cam.transform, new Vector3(0f, 0.11f, -0.01f), new Vector3(0.045f, 0.032f, 0.19f), m.cameraBody);
-            Prim(PrimitiveType.Cube, "SideMonitor", cam.transform, new Vector3(-0.105f, 0.01f, -0.02f), new Vector3(0.018f, 0.09f, 0.13f), m.telemetryScreen);
-            Prim(PrimitiveType.Sphere, "RecordButton", cam.transform, new Vector3(-0.095f, 0.05f, 0.06f), Vector3.one * 0.024f, m.redAccent);
-            // Cinema prime lens + matte box hood
-            GameObject lens = Prim(PrimitiveType.Cylinder, "CinemaLens", cam.transform, new Vector3(0f, 0f, 0.18f), new Vector3(0.115f, 0.09f, 0.115f), m.cameraBody);
-            lens.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            GameObject lensRing = Prim(PrimitiveType.Cylinder, "FocusRingSilver", cam.transform, new Vector3(0f, 0f, 0.20f), new Vector3(0.122f, 0.015f, 0.122f), m.silverMetal);
-            lensRing.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            Prim(PrimitiveType.Cube, "MatteBox", cam.transform, new Vector3(0f, 0f, 0.27f), new Vector3(0.16f, 0.12f, 0.055f), m.cameraBody);
-        }
-
-        private static void BuildNasaTelephotoCameraRig(Transform parent, Vector3 mountPos, CupolaMaterials m)
-        {
-            GameObject rig = new GameObject("NasaTelephotoCameraRig");
-            rig.transform.SetParent(parent, false);
-            rig.transform.localPosition = mountPos;
-
-            // Clamp + short articulated arm
-            Prim(PrimitiveType.Cube, "Clamp", rig.transform, new Vector3(-0.10f, 0.05f, -0.06f), new Vector3(0.06f, 0.08f, 0.08f), m.cameraBody);
-            GameObject arm = Prim(PrimitiveType.Cylinder, "Arm", rig.transform, new Vector3(-0.02f, 0.02f, -0.08f), new Vector3(0.024f, 0.11f, 0.024f), m.silverMetal);
-            arm.transform.localRotation = Quaternion.Euler(0f, 0f, 65f);
-
-            GameObject dslr = new GameObject("DSLR_Telephoto");
-            dslr.transform.SetParent(rig.transform, false);
-            dslr.transform.localPosition = new Vector3(0.06f, -0.04f, -0.02f);
-            dslr.transform.localRotation = Quaternion.Euler(16f, -18f, 10f);
-
-            Prim(PrimitiveType.Cube, "DSLRBody", dslr.transform, Vector3.zero, new Vector3(0.15f, 0.13f, 0.10f), m.cameraBody);
-            Prim(PrimitiveType.Cube, "ViewfinderHump", dslr.transform, new Vector3(0f, 0.08f, 0f), new Vector3(0.065f, 0.04f, 0.08f), m.cameraBody);
-            // Iconic white NASA 400mm telephoto barrel with red stripe
-            GameObject barrel = Prim(PrimitiveType.Cylinder, "WhiteTelephotoBarrel", dslr.transform, new Vector3(0f, 0f, 0.21f), new Vector3(0.11f, 0.18f, 0.11f), m.whiteLens);
-            barrel.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            GameObject redRing = Prim(PrimitiveType.Cylinder, "TelephotoRedRing", dslr.transform, new Vector3(0f, 0f, 0.34f), new Vector3(0.115f, 0.012f, 0.115f), m.redAccent);
-            redRing.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            GameObject grip = Prim(PrimitiveType.Cylinder, "RubberGrip", dslr.transform, new Vector3(0f, 0f, 0.18f), new Vector3(0.116f, 0.055f, 0.116f), m.cameraBody);
-            grip.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
         }
 
         private static void BuildExternalDockedModuleProp(Transform parent, Vector3 localPos, CupolaMaterials m)
@@ -980,33 +664,33 @@ namespace Spacewalk.Editor
             GameObject zeroGGroup = new GameObject("ZeroG_FloatingItems");
             zeroGGroup.transform.SetParent(lobbyRoot, false);
 
-            // 6 calm, slow-drifting iconic ISS microgravity props (zero clutter!)
+            // Keep the initial sight line through W7 clear. Props can still drift into view.
             // 1. Classic NASA Zero-G Indicator (mini Earth-blue plush drifting gently near the Cupola)
-            GameObject indicator = CreateFloater(zeroGGroup.transform, "ZeroG_EarthIndicatorPlush", new Vector3(0.32f, 0.36f, 1.44f), 0.11f, 0.055f, 9f);
+            GameObject indicator = CreateFloater(zeroGGroup.transform, "ZeroG_EarthIndicatorPlush", new Vector3(0.84f, 0.93f, 0.12f), 0.11f, 0.055f, 9f);
             Prim(PrimitiveType.Sphere, "PlushBody", indicator.transform, Vector3.zero, Vector3.one * 0.17f, m.blueHandrail);
             Prim(PrimitiveType.Sphere, "CloudSwirl", indicator.transform, new Vector3(0.03f, 0.02f, -0.05f), new Vector3(0.11f, 0.06f, 0.08f), m.whiteLens);
             Prim(PrimitiveType.Sphere, "TetherLoop", indicator.transform, new Vector3(0f, 0.095f, 0f), Vector3.one * 0.032f, m.yellowRail);
 
             // 2. Floating Silver Foil ISS Drink Pouch with Straw
-            GameObject pouch = CreateFloater(zeroGGroup.transform, "ZeroG_DrinkPouch", new Vector3(-0.52f, 0.52f, 1.05f), 0.10f, 0.065f, 10f);
+            GameObject pouch = CreateFloater(zeroGGroup.transform, "ZeroG_DrinkPouch", new Vector3(-0.84f, 0.76f, -0.28f), 0.10f, 0.065f, 10f);
             Prim(PrimitiveType.Cube, "FoilBody", pouch.transform, Vector3.zero, new Vector3(0.11f, 0.16f, 0.036f), m.silverMetal);
             Prim(PrimitiveType.Cube, "LabelStripe", pouch.transform, new Vector3(0f, 0.01f, -0.020f), new Vector3(0.085f, 0.045f, 0.005f), m.blueHandrail);
             Prim(PrimitiveType.Cylinder, "DrinkStraw", pouch.transform, new Vector3(0.018f, 0.12f, 0f), new Vector3(0.010f, 0.055f, 0.010f), m.whiteLens)
                 .transform.localRotation = Quaternion.Euler(0f, 0f, -18f);
 
             // 3. Floating Yellow EVA Wrench
-            GameObject wrench = CreateFloater(zeroGGroup.transform, "ZeroG_EVAWrench", new Vector3(-0.66f, 0.12f, 1.42f), 0.14f, 0.060f, 11f);
+            GameObject wrench = CreateFloater(zeroGGroup.transform, "ZeroG_EVAWrench", new Vector3(-0.74f, 0.12f, -1.46f), 0.14f, 0.060f, 11f);
             Prim(PrimitiveType.Cube, "Handle", wrench.transform, Vector3.zero, new Vector3(0.24f, 0.026f, 0.018f), m.yellowRail);
             Prim(PrimitiveType.Cube, "JawTop", wrench.transform, new Vector3(0.13f, 0.022f, 0f), new Vector3(0.055f, 0.018f, 0.020f), m.silverMetal);
             Prim(PrimitiveType.Cube, "JawBot", wrench.transform, new Vector3(0.13f, -0.022f, 0f), new Vector3(0.055f, 0.018f, 0.020f), m.silverMetal);
 
             // 4. Floating Rugged Crew Tablet (glowing cyan orbital telemetry)
-            GameObject tablet = CreateFloater(zeroGGroup.transform, "ZeroG_CrewTablet", new Vector3(-0.38f, -0.34f, 1.18f), 0.16f, 0.045f, 6f);
+            GameObject tablet = CreateFloater(zeroGGroup.transform, "ZeroG_CrewTablet", new Vector3(-0.41f, -0.25f, -1.63f), 0.16f, 0.045f, 6f);
             Prim(PrimitiveType.Cube, "Chassis", tablet.transform, Vector3.zero, new Vector3(0.26f, 0.19f, 0.018f), m.cameraBody);
             Prim(PrimitiveType.Cube, "Screen", tablet.transform, new Vector3(0f, 0f, -0.011f), new Vector3(0.23f, 0.16f, 0.004f), m.telemetryScreen);
 
             // 5. Floating Spare Compact DSLR Camera
-            GameObject dslr = CreateFloater(zeroGGroup.transform, "ZeroG_FloatingDSLR", new Vector3(0.62f, 0.06f, 1.56f), 0.15f, 0.050f, 7f);
+            GameObject dslr = CreateFloater(zeroGGroup.transform, "ZeroG_FloatingDSLR", new Vector3(0.65f, 0.43f, -1.38f), 0.15f, 0.050f, 7f);
             Prim(PrimitiveType.Cube, "CamBody", dslr.transform, Vector3.zero, new Vector3(0.15f, 0.12f, 0.09f), m.cameraBody);
             Prim(PrimitiveType.Cylinder, "CamLens", dslr.transform, new Vector3(0f, 0f, 0.09f), new Vector3(0.085f, 0.065f, 0.085f), m.cameraBody)
                 .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
@@ -1066,198 +750,6 @@ namespace Spacewalk.Editor
             }
         }
 
-        private static Vector3 HexVertex(int idx, float radius, float z)
-        {
-            float ang = (30f + (idx % 6) * 60f) * Mathf.Deg2Rad;
-            return new Vector3(Mathf.Cos(ang) * radius, Mathf.Sin(ang) * radius, z);
-        }
-
-        private static Mesh CreateCylinderToHexAdapterMesh(float cylR, float hexR, float z, int segs, string assetPath)
-        {
-            var verts = new List<Vector3>();
-            var norms = new List<Vector3>();
-            var uvs = new List<Vector2>();
-            var tris = new List<int>();
-
-            int perEdge = segs / 6;
-            for (int e = 0; e < 6; e++)
-            {
-                Vector3 hA = HexVertex(e, hexR, z);
-                Vector3 hB = HexVertex(e + 1, hexR, z);
-                float a0 = (30f + e * 60f) * Mathf.Deg2Rad;
-                float a1 = (30f + (e + 1) * 60f) * Mathf.Deg2Rad;
-
-                for (int s = 0; s < perEdge; s++)
-                {
-                    float t0 = (float)s / perEdge;
-                    float t1 = (float)(s + 1) / perEdge;
-                    Vector3 hp0 = Vector3.Lerp(hA, hB, t0);
-                    Vector3 hp1 = Vector3.Lerp(hA, hB, t1);
-                    float ang0 = Mathf.Lerp(a0, a1, t0);
-                    float ang1 = Mathf.Lerp(a0, a1, t1);
-                    Vector3 cp0 = new Vector3(Mathf.Cos(ang0) * cylR, Mathf.Sin(ang0) * cylR, z - 0.02f);
-                    Vector3 cp1 = new Vector3(Mathf.Cos(ang1) * cylR, Mathf.Sin(ang1) * cylR, z - 0.02f);
-
-                    AddOrientedQuad(verts, norms, uvs, tris,
-                        cp0, cp1, hp1, hp0,
-                        new Vector2(t0, 0f), new Vector2(t1, 0f), new Vector2(t1, 0.25f), new Vector2(t0, 0.25f),
-                        Vector3.back);
-                }
-            }
-            return SaveMeshAsset(assetPath, verts, norms, uvs, tris);
-        }
-
-        private static Vector2[] BuildRoundedRectUVLoop(float uMin, float uMax, float vMin, float vMax, float cornerR, int segsPerCorner)
-        {
-            var pts = new List<Vector2>(segsPerCorner * 4);
-            Vector2[] centers =
-            {
-                new Vector2(uMax - cornerR, vMin + cornerR), // bottom-right
-                new Vector2(uMax - cornerR, vMax - cornerR), // top-right
-                new Vector2(uMin + cornerR, vMax - cornerR), // top-left
-                new Vector2(uMin + cornerR, vMin + cornerR)  // bottom-left
-            };
-            float[] startAngles = { -90f, 0f, 90f, 180f };
-            for (int c = 0; c < 4; c++)
-            {
-                for (int s = 0; s < segsPerCorner; s++)
-                {
-                    float a = (startAngles[c] + 90f * ((float)s / segsPerCorner)) * Mathf.Deg2Rad;
-                    pts.Add(centers[c] + new Vector2(Mathf.Cos(a) * cornerR, Mathf.Sin(a) * cornerR));
-                }
-            }
-            return pts.ToArray();
-        }
-
-        private static Vector2 ProjectToUnitSquareBorder(Vector2 uv)
-        {
-            Vector2 d = uv - new Vector2(0.5f, 0.5f);
-            float m = Mathf.Max(Mathf.Abs(d.x), Mathf.Abs(d.y));
-            if (m < 1e-5f) return new Vector2(1f, 0.5f);
-            return new Vector2(0.5f, 0.5f) + d * (0.5f / m);
-        }
-
-        private static Vector3 BilerpQuad(Vector3 b0, Vector3 b1, Vector3 t0, Vector3 t1, Vector2 uv)
-        {
-            Vector3 bot = Vector3.Lerp(b0, b1, uv.x);
-            Vector3 top = Vector3.Lerp(t0, t1, uv.x);
-            return Vector3.Lerp(bot, top, uv.y);
-        }
-
-        private static Mesh CreateCupolaSideWindowsMesh(float rBase, float zBase, float rFront, float zFront, float insetU, float insetV, string assetPath)
-        {
-            var verts = new List<Vector3>();
-            var norms = new List<Vector3>();
-            var uvs = new List<Vector2>();
-            var tris = new List<int>();
-
-            // Smooth 24-point rounded-corner trapezoidal window loop (matching renders 1-4!)
-            Vector2[] innerLoop = BuildRoundedRectUVLoop(insetU, 1f - insetU, insetV, 1f - insetV, 0.11f, 6);
-            int n = innerLoop.Length;
-
-            for (int f = 0; f < 6; f++)
-            {
-                Vector3 b0 = HexVertex(f, rBase, zBase);
-                Vector3 b1 = HexVertex(f + 1, rBase, zBase);
-                Vector3 t0 = HexVertex(f, rFront, zFront);
-                Vector3 t1 = HexVertex(f + 1, rFront, zFront);
-
-                Vector3 faceCenter = (b0 + b1 + t0 + t1) * 0.25f;
-                Vector3 desiredInward = (new Vector3(0f, 0f, (zBase + zFront) * 0.5f - 0.35f) - faceCenter).normalized;
-
-                for (int i = 0; i < n; i++)
-                {
-                    int ni = (i + 1) % n;
-                    Vector2 inUv0 = innerLoop[i];
-                    Vector2 inUv1 = innerLoop[ni];
-                    Vector2 outUv0 = ProjectToUnitSquareBorder(inUv0);
-                    Vector2 outUv1 = ProjectToUnitSquareBorder(inUv1);
-
-                    Vector3 pi0 = BilerpQuad(b0, b1, t0, t1, inUv0);
-                    Vector3 pi1 = BilerpQuad(b0, b1, t0, t1, inUv1);
-                    Vector3 po0 = BilerpQuad(b0, b1, t0, t1, outUv0);
-                    Vector3 po1 = BilerpQuad(b0, b1, t0, t1, outUv1);
-
-                    AddOrientedQuad(verts, norms, uvs, tris, pi0, pi1, po1, po0, inUv0, inUv1, outUv1, outUv0, desiredInward);
-                }
-            }
-            return SaveMeshAsset(assetPath, verts, norms, uvs, tris);
-        }
-
-        private static Mesh CreateCupolaSideWindowSleevesMesh(float rBase, float zBase, float rFront, float zFront, float insetU, float insetV, float depth, string assetPath)
-        {
-            var verts = new List<Vector3>();
-            var norms = new List<Vector3>();
-            var uvs = new List<Vector2>();
-            var tris = new List<int>();
-
-            Vector2[] innerLoop = BuildRoundedRectUVLoop(insetU, 1f - insetU, insetV, 1f - insetV, 0.11f, 6);
-            int n = innerLoop.Length;
-
-            for (int f = 0; f < 6; f++)
-            {
-                Vector3 b0 = HexVertex(f, rBase, zBase);
-                Vector3 b1 = HexVertex(f + 1, rBase, zBase);
-                Vector3 t0 = HexVertex(f, rFront, zFront);
-                Vector3 t1 = HexVertex(f + 1, rFront, zFront);
-
-                Vector3 faceCenter = (b0 + b1 + t0 + t1) * 0.25f;
-                Vector3 outward = (faceCenter - new Vector3(0f, 0f, (zBase + zFront) * 0.5f - 0.35f)).normalized;
-
-                for (int i = 0; i < n; i++)
-                {
-                    int ni = (i + 1) % n;
-                    Vector3 p0 = BilerpQuad(b0, b1, t0, t1, innerLoop[i]);
-                    Vector3 p1 = BilerpQuad(b0, b1, t0, t1, innerLoop[ni]);
-                    Vector3 q0 = p0 + outward * depth;
-                    Vector3 q1 = p1 + outward * depth;
-
-                    Vector3 edgeMid = (p0 + p1) * 0.5f;
-                    Vector3 towardCenter = (faceCenter - edgeMid).normalized;
-                    float u0 = (float)i / n;
-                    float u1 = (float)(i + 1) / n;
-                    AddOrientedQuad(verts, norms, uvs, tris, p0, p1, q1, q0,
-                        new Vector2(u0, 0f), new Vector2(u1, 0f), new Vector2(u1, 0.3f), new Vector2(u0, 0.3f), towardCenter);
-                }
-            }
-            return SaveMeshAsset(assetPath, verts, norms, uvs, tris);
-        }
-
-        private static Mesh CreateCupolaFrontHexPlateMesh(float hexR, float innerCircleR, float z, string assetPath)
-        {
-            var verts = new List<Vector3>();
-            var norms = new List<Vector3>();
-            var uvs = new List<Vector2>();
-            var tris = new List<int>();
-
-            const int perEdge = 8;
-            for (int e = 0; e < 6; e++)
-            {
-                Vector3 hA = HexVertex(e, hexR, z);
-                Vector3 hB = HexVertex(e + 1, hexR, z);
-                for (int s = 0; s < perEdge; s++)
-                {
-                    float t0 = (float)s / perEdge;
-                    float t1 = (float)(s + 1) / perEdge;
-                    Vector3 out0 = Vector3.Lerp(hA, hB, t0);
-                    Vector3 out1 = Vector3.Lerp(hA, hB, t1);
-
-                    Vector3 dir0 = new Vector3(out0.x, out0.y, 0f).normalized;
-                    Vector3 dir1 = new Vector3(out1.x, out1.y, 0f).normalized;
-                    Vector3 in0 = new Vector3(dir0.x * innerCircleR, dir0.y * innerCircleR, z);
-                    Vector3 in1 = new Vector3(dir1.x * innerCircleR, dir1.y * innerCircleR, z);
-
-                    Vector2 uvOut0 = new Vector2(0.5f + out0.x / (hexR * 2f), 0.5f + out0.y / (hexR * 2f));
-                    Vector2 uvOut1 = new Vector2(0.5f + out1.x / (hexR * 2f), 0.5f + out1.y / (hexR * 2f));
-                    Vector2 uvIn0 = new Vector2(0.5f + in0.x / (hexR * 2f), 0.5f + in0.y / (hexR * 2f));
-                    Vector2 uvIn1 = new Vector2(0.5f + in1.x / (hexR * 2f), 0.5f + in1.y / (hexR * 2f));
-
-                    AddOrientedQuad(verts, norms, uvs, tris, in0, in1, out1, out0, uvIn0, uvIn1, uvOut1, uvOut0, Vector3.back);
-                }
-            }
-            return SaveMeshAsset(assetPath, verts, norms, uvs, tris);
-        }
-
         private static Mesh CreateInwardCylinderMesh(float radius, float length, int segs, string assetPath)
         {
             var verts = new List<Vector3>();
@@ -1280,28 +772,6 @@ namespace Spacewalk.Editor
 
                 AddOrientedQuad(verts, norms, uvs, tris, p0, p1, p2, p3,
                     new Vector2(u0, 0f), new Vector2(u1, 0f), new Vector2(u1, 1f), new Vector2(u0, 1f), midNorm);
-            }
-            return SaveMeshAsset(assetPath, verts, norms, uvs, tris);
-        }
-
-        private static Mesh CreateAnnularRingMesh(float outerR, float innerR, int segs, string assetPath)
-        {
-            var verts = new List<Vector3>();
-            var norms = new List<Vector3>();
-            var uvs = new List<Vector2>();
-            var tris = new List<int>();
-
-            for (int i = 0; i < segs; i++)
-            {
-                float a0 = (float)i / segs * Mathf.PI * 2f;
-                float a1 = (float)(i + 1) / segs * Mathf.PI * 2f;
-                Vector3 in0 = new Vector3(Mathf.Cos(a0) * innerR, Mathf.Sin(a0) * innerR, 0f);
-                Vector3 in1 = new Vector3(Mathf.Cos(a1) * innerR, Mathf.Sin(a1) * innerR, 0f);
-                Vector3 out1 = new Vector3(Mathf.Cos(a1) * outerR, Mathf.Sin(a1) * outerR, 0f);
-                Vector3 out0 = new Vector3(Mathf.Cos(a0) * outerR, Mathf.Sin(a0) * outerR, 0f);
-
-                AddOrientedQuad(verts, norms, uvs, tris, in0, in1, out1, out0,
-                    new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f), Vector3.back);
             }
             return SaveMeshAsset(assetPath, verts, norms, uvs, tris);
         }

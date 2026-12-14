@@ -95,7 +95,7 @@ namespace Spacewalk
         {
             if (rootCanvas == null || boardMount == null) return;
             // Offset slightly inward & up from the curved cabin wall so the larger console never clips into equipment racks
-            rootCanvas.transform.position = boardMount.position - boardMount.forward * 0.16f + Vector3.up * 0.08f;
+            rootCanvas.transform.position = boardMount.position - boardMount.forward * 0.16f + boardMount.up * 0.08f;
             rootCanvas.transform.rotation = boardMount.rotation;
             rootCanvas.transform.localScale = Vector3.one * WorldScale;
         }

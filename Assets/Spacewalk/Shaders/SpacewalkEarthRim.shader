@@ -5,7 +5,7 @@ Shader "Spacewalk/EarthAtmosphereRim"
         _InnerColor ("Inner Horizon Glow", Color) = (0.74, 0.92, 1.0, 1)
         _OuterColor ("Outer Rayleigh Blue", Color) = (0.10, 0.44, 0.98, 1)
         _TwilightColor ("Terminator Twilight Tint", Color) = (0.62, 0.28, 0.12, 1)
-        _PlanetRadiusRatio ("Planet-to-Atmo Radius Ratio", Range(0.85, 0.995)) = 0.958
+        _PlanetRadiusRatio ("Planet-to-Atmo Radius Ratio", Range(0.85, 0.995)) = 0.9845464
         _InnerFalloff ("Inner Horizon Sharpness", Range(4.0, 24.0)) = 12.0
         _OuterFalloff ("Outer Halo Falloff", Range(1.5, 10.0)) = 3.8
         _InnerIntensity ("Inner Horizon Brightness", Range(0.0, 3.0)) = 0.95
@@ -50,7 +50,7 @@ Shader "Spacewalk/EarthAtmosphereRim"
                 half4 _InnerColor;
                 half4 _OuterColor;
                 half4 _TwilightColor;
-                half _PlanetRadiusRatio;
+                float _PlanetRadiusRatio;
                 half _InnerFalloff;
                 half _OuterFalloff;
                 half _InnerIntensity;
@@ -65,7 +65,9 @@ Shader "Spacewalk/EarthAtmosphereRim"
                 UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(OUT);
 
                 VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
-                OUT.positionHCS = posInputs.positionCS;
+                // Compress only the projected distance to preserve mobile depth precision.
+                // World-space lighting and the apparent angular diameter stay at metre scale.
+                OUT.positionHCS = mul(UNITY_MATRIX_P, float4(posInputs.positionVS * 0.0005, 1.0));
                 OUT.positionWS = posInputs.positionWS;
 
                 float4x4 m = GetObjectToWorldMatrix();
@@ -127,7 +129,12 @@ Shader "Spacewalk/EarthAtmosphereRim"
                     _InnerColor.rgb * (half)(innerBand * (float)_InnerIntensity) +
                     _TwilightColor.rgb * (half)(twilight * innerBand * 0.40);
 
-                half3 finalCol = scatterCol * sunCol * (half)(outerFade * dayMask * mieBoost * (float)_Intensity);
+                half3 finalCol = scatterCol * sunCol * (half)(outerFade * dayMask * mieBoost * (float)_Intensity * 0.55);
+                half3 airglow = half3(.035, .14, .28);
+                #if !defined(UNITY_COLORSPACE_GAMMA)
+                    airglow = SRGBToLinear(airglow);
+                #endif
+                finalCol += airglow * (half)(innerBand * outerFade * (1 - dayMask));
                 return half4(finalCol, 1.0);
             }
             ENDHLSL

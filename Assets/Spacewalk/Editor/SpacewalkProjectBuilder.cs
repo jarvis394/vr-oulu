@@ -89,6 +89,12 @@ namespace Spacewalk.Editor
         private const string AstroObjPath = "Assets/Spacewalk/Models/Astronaut/astronaut_3d_model.obj";
         private const string AstroTexDir = "Assets/Spacewalk/Models/Astronaut/Textures/textures";
         private const string AstroRigMeshDir = "Assets/Spacewalk/Models/Astronaut/Rigged";
+        // World units are metres. Match the altitude shown on the crew console.
+        private const float EarthRadius = 6371000f;
+        private const float OrbitAltitude = 408000f;
+        private const float AtmosphereHeight = 100000f;
+        private const float LobbyPitch = 55f;
+
         private const string HighResSpherePath = "Assets/Spacewalk/Models/HighResEarthSphere.asset";
         private const string CabinShellMeshPath = "Assets/Spacewalk/Models/SpacecraftCabinShell.asset";
         private const string CabinBulkheadMeshPath = "Assets/Spacewalk/Models/SpacecraftFrontBulkhead.asset";
@@ -174,12 +180,12 @@ namespace Spacewalk.Editor
             MatPalette mats = BuildMaterials();
             BuildScene(mats, issPrefab, astroPrefab, smoothSphere);
 
-            Debug.Log("[Spacewalk] Built revamped ISS scene with 7-window ISS Cupola lobby (crammed with cameras, stowage bags, RWS console, laptops, avionics racks, & crew furniture) and 4 ISS-mounted POI repair stations: " + ScenePath);
+            Debug.Log("[Spacewalk] Built revamped ISS scene with 7-window ISS Cupola lobby (8K panorama with preserved 3D model) and 4 ISS-mounted POI repair stations: " + ScenePath);
             if (showDialog)
             {
                 EditorUtility.DisplayDialog("Spacewalk Builder",
                     "Revamped ISS Spacewalk scene built!\n\n" +
-                    "• 7-Window ISS Cupola Observation Dome Lobby crammed with Manfrotto cinema camera rigs, khaki Cargo Transfer Bags, Robotics Workstation (RWS), laptops, ISPR avionics racks, blue handrails, and crew furniture\n" +
+                    "• 7-Window ISS Cupola Observation Dome Lobby with an 8K panorama and preserved 3D model\n" +
                     "• 4 ISS-authentic EVA stations mounted directly at real ISS POIs:\n" +
                     "  1. Harmony Node 2 Hull Thermal Patch\n" +
                     "  2. Zarya Dynamic Accordion Solar Array Deployment\n" +
@@ -263,8 +269,9 @@ namespace Spacewalk.Editor
             {
                 var androidSettings = importer.GetPlatformTextureSettings("Android");
                 androidSettings.overridden = true;
-                bool isEarthPrimary = fileName == "T_Earth_NASA_Day.jpg" || fileName == "T_Earth_NASA_Clouds.png";
-                int androidCap = isEarthPrimary ? 4096 : 2048;
+                bool isRelief = isNormalMap || fileName.EndsWith("_Spec.jpg");
+                int androidCap = isEarthTex ? (isRelief ? 4096 : 8192) : 2048;
+                if (isEarthTex) androidSettings.format = TextureImporterFormat.ASTC_6x6;
                 androidSettings.maxTextureSize = maxSize > androidCap ? androidCap : maxSize;
                 androidSettings.textureCompression = isEarthTex ? TextureImporterCompression.CompressedHQ : TextureImporterCompression.Compressed;
                 if (isEarthTex) androidSettings.compressionQuality = 100;
@@ -498,7 +505,7 @@ namespace Spacewalk.Editor
                 mat.SetColor("_InnerColor", new Color(0.74f, 0.92f, 1.0f, 1f));
                 mat.SetColor("_OuterColor", new Color(0.10f, 0.44f, 0.98f, 1f));
                 mat.SetColor("_TwilightColor", new Color(0.62f, 0.28f, 0.12f, 1f));
-                mat.SetFloat("_PlanetRadiusRatio", 0.958f);
+                mat.SetFloat("_PlanetRadiusRatio", EarthRadius / (EarthRadius + AtmosphereHeight));
                 mat.SetFloat("_InnerFalloff", 12.0f);
                 mat.SetFloat("_OuterFalloff", 3.8f);
                 mat.SetFloat("_InnerIntensity", 0.95f);
@@ -663,12 +670,13 @@ namespace Spacewalk.Editor
 
             // 2. Photorealistic 3-Layer NASA Earth below the ISS
             GameObject earthRoot = new GameObject("Earth_NASA_WorldSphere");
-            earthRoot.transform.position = new Vector3(0f, -535f, 45f);
-            earthRoot.transform.rotation = Quaternion.Euler(14f, 155f, 22f);
+            earthRoot.transform.position = Vector3.down * (EarthRadius + OrbitAltitude);
+            earthRoot.transform.rotation = Quaternion.AngleAxis(LobbyPitch, Vector3.right) * Quaternion.Euler(0f, 102f, 0f);
 
-            CreateSmoothSphere("Earth_Surface", earthRoot.transform, smoothSphere, 1000f, mats.earthSurface);
-            GameObject earthClouds = CreateSmoothSphere("Earth_Clouds", earthRoot.transform, smoothSphere, 1002.4f, mats.earthClouds);
-            CreateSmoothSphere("Earth_AtmosphereHalo", earthRoot.transform, smoothSphere, 1042f, mats.earthRim);
+            CreateSmoothSphere("Earth_Surface", earthRoot.transform, smoothSphere, 2f * EarthRadius, mats.earthSurface);
+            GameObject earthClouds = CreateSmoothSphere("Earth_Clouds", earthRoot.transform, smoothSphere, 2f * (EarthRadius + 8000f), mats.earthClouds);
+            earthClouds.transform.localRotation = Quaternion.Euler(0f, 120f, 0f);
+            CreateSmoothSphere("Earth_AtmosphereHalo", earthRoot.transform, smoothSphere, 2f * (EarthRadius + AtmosphereHeight), mats.earthRim);
 
             // 3. Real NASA International Space Station (ISS_stationary.glb)
             GameObject issInstance = (GameObject)PrefabUtility.InstantiatePrefab(issPrefab);
@@ -676,9 +684,16 @@ namespace Spacewalk.Editor
             issInstance.transform.position = Vector3.zero;
             issInstance.transform.rotation = Quaternion.identity;
 
-            // 3b. Cylindrical Spacecraft Interior Lobby with Round Earth Observation Window
-            // Positioned at an orbital vantage where Earth's curved blue horizon fills the round porthole straight ahead!
-            Vector3 lobbyWorldPos = new Vector3(0f, -106.7f, -403.2f);
+            // Fit the imported solar array span before computing any attachment points.
+            // NASA ISS reference dimensions: https://www.nasa.gov/reference/international-space-station/
+            var stationBounds = new Bounds(issInstance.transform.position, Vector3.zero);
+            foreach (var renderer in issInstance.GetComponentsInChildren<Renderer>(true))
+                stationBounds.Encapsulate(renderer.bounds);
+            if (stationBounds.size.x > 0f)
+                issInstance.transform.localScale *= 109f / stationBounds.size.x;
+
+            // 3b. Retain the original 3D Cupola as an inactive alternative.
+            Vector3 lobbyWorldPos = new Vector3(0f, -219f, -405f);
             BuildSpacecraftLobby(
                 lobbyWorldPos,
                 mats,
@@ -687,15 +702,14 @@ namespace Spacewalk.Editor
                 out Transform lobbyMenuMount,
                 out Transform lobbyInfoBoardMount);
 
+            UsePanorama(smoothSphere, ref spacecraftLobbyRoot, ref lobbyPlayerSlot,
+                ref lobbyMenuMount, ref lobbyInfoBoardMount);
+
             // Gather EVERY renderer bounding box of the ISS so we can mount anchors right on the ISS without clipping inside
             var issRendererBounds = new List<Bounds>();
-            Bounds issTotalBounds = new Bounds(Vector3.zero, Vector3.zero);
-            bool hasBounds = false;
             foreach (var r in issInstance.GetComponentsInChildren<Renderer>(true))
             {
                 issRendererBounds.Add(r.bounds);
-                if (!hasBounds) { issTotalBounds = r.bounds; hasBounds = true; }
-                else issTotalBounds.Encapsulate(r.bounds);
             }
 
             // Locate real ISS Points of Interest directly from ISS_stationary.glb hierarchy!
@@ -844,7 +858,8 @@ namespace Spacewalk.Editor
             camGo.transform.SetParent(rigRoot.transform, false);
             Camera mainCam = camGo.AddComponent<Camera>();
             mainCam.nearClipPlane = 0.04f;
-            mainCam.farClipPlane = 3000f;
+            // Include the planetary horizon (~2,316 km) in the camera culling volume.
+            mainCam.farClipPlane = 4000000f;
             mainCam.fieldOfView = 68f;
             mainCam.clearFlags = CameraClearFlags.Skybox;
             mainCam.allowHDR = false;
@@ -941,6 +956,7 @@ namespace Spacewalk.Editor
             gm.evaTasks = tasks;
             gm.holderAvatar = holderAv;
             gm.wrenchAvatar = wrenchAv;
+            gm.orbitalSunLight = sunGo.transform;
             gm.earthSphereRoot = earthRoot.transform;
             gm.earthCloudsSphere = earthClouds.transform;
 
@@ -1093,7 +1109,7 @@ namespace Spacewalk.Editor
 
         /// <summary>
         /// Builds the 7-window ISS Cupola observation dome lobby crammed with authentic
-        /// ISS devices, cameras, khaki stowage bags, RWS console, laptops, and crew furniture,
+        /// ISS devices, khaki stowage bags, RWS console, laptops, and crew furniture,
         /// while preserving the player spawn slot and left/right VR UI mounts.
         /// </summary>
         private static void BuildSpacecraftLobby(
@@ -1118,6 +1134,33 @@ namespace Spacewalk.Editor
                 out playerSlot,
                 out menuMount,
                 out infoBoardMount);
+        }
+
+        // Keep the full model with its original slot and mounts for comparisons.
+        internal static void UsePanorama(Mesh sphere, ref GameObject lobby, ref Transform slot,
+            ref Transform menu, ref Transform board)
+        {
+            var material = CreateOrUpdateMat("M_CupolaPanorama", "Spacewalk/CupolaPanorama", mat =>
+            {
+                mat.SetTexture("_Panorama", LoadTex("T_CupolaPanorama.png"));
+                mat.SetTexture("_NormalsLED", LoadTex("T_CupolaNormalsLED.png"));
+            });
+
+            var room = new GameObject("CupolaPanoramaLobby");
+            room.transform.SetPositionAndRotation(slot.position, slot.rotation);
+            var shell = CreateSmoothSphere("CupolaPanoramaSphere", room.transform, sphere, 6.4f, material);
+            // The shared Earth sphere puts UV (0.5, 0.5) on +X. Face the porthole forward.
+            shell.transform.localRotation = Quaternion.Euler(0, -90, 0);
+            menu = Object.Instantiate(menu, room.transform, true);
+            board = Object.Instantiate(board, room.transform, true);
+            menu.name = "PanoramaMenuMount";
+            board.name = "PanoramaInfoMount";
+            // Move the entire group after cloning the UI mounts so they retain their
+            // eye-relative poses. The station is now behind the opaque rear hemisphere.
+            room.transform.SetPositionAndRotation(Vector3.down * 80f, Quaternion.Euler(LobbyPitch, 0, 0));
+            lobby.SetActive(false);
+            lobby = room;
+            slot = room.transform;
         }
 
         private static Mesh CreateOrLoadCabinShellMesh(float radius, float length, int segs, string assetPath)
