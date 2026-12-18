@@ -25,6 +25,10 @@ Android builds require Landscape Right and OpenGLES3 only. Keep `Ruler_Scene_xdp
 
 ## Screenshots
 
+<p align="center">
+  <img src="docs/earth/Cupola-aurora.png" alt="ISS Cupola & Northern Aurora" width="100%" />
+</p>
+
 | Cupola Lobby | Multiplayer Role Selection |
 | :---: | :---: |
 | <img src="docs/screenshots/cupola-lobby.jpg" alt="Cupola Lobby" width="100%" /> | <img src="docs/screenshots/multiplayer-roles.jpg" alt="Multiplayer Role Selection" width="100%" /> |
