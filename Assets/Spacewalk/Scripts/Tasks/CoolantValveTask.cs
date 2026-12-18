@@ -146,8 +146,8 @@ namespace Spacewalk
 
             ventJetTimer = Mathf.Max(0f, ventJetTimer - dt);
 
-            if (bleedLeverInteractable != null) bleedLeverInteractable.isInteractable = isTaskActive && !done;
-            if (valveWheelInteractable != null) valveWheelInteractable.isInteractable = isTaskActive && !done;
+            if (bleedLeverInteractable != null) bleedLeverInteractable.SetInteractable(isTaskActive && !done);
+            if (valveWheelInteractable != null) valveWheelInteractable.SetInteractable(isTaskActive && !done);
 
             float pressure = isTaskActive ? Mathf.Clamp01(state.taskAuxA) : 0.2f;
             float targetPull = (isTaskActive && !done) ? Mathf.Clamp01(state.taskAuxB) : 0f;

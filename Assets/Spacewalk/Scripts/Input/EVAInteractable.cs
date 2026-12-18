@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Spacewalk
@@ -7,7 +8,23 @@ namespace Spacewalk
     /// </summary>
     public class EVAInteractable : MonoBehaviour
     {
-        public static EVARole ActiveLocalRole { get; set; } = EVARole.None;
+        private static readonly List<EVAInteractable> ActiveInstances = new List<EVAInteractable>();
+        private static EVARole activeLocalRole = EVARole.None;
+
+        public static EVARole ActiveLocalRole
+        {
+            get => activeLocalRole;
+            set
+            {
+                if (activeLocalRole == value) return;
+                activeLocalRole = value;
+                for (int i = 0; i < ActiveInstances.Count; i++)
+                {
+                    if (ActiveInstances[i] != null)
+                        ActiveInstances[i].SyncRoleAndActiveColliders();
+                }
+            }
+        }
 
         public string interactableId = "";
         public EVAInteractKind interactKind = EVAInteractKind.HoldHandle;
@@ -69,6 +86,7 @@ namespace Spacewalk
 
         private void OnEnable()
         {
+            if (!ActiveInstances.Contains(this)) ActiveInstances.Add(this);
             if (cachedColliders == null || cachedColliders.Length == 0)
             {
                 cachedColliders = GetComponents<Collider>();
@@ -76,8 +94,15 @@ namespace Spacewalk
             SyncRoleAndActiveColliders();
         }
 
-        private void LateUpdate()
+        private void OnDisable()
         {
+            ActiveInstances.Remove(this);
+        }
+
+        public void SetInteractable(bool value)
+        {
+            if (isInteractable == value) return;
+            isInteractable = value;
             SyncRoleAndActiveColliders();
         }
 

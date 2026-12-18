@@ -117,6 +117,7 @@ namespace Spacewalk.Editor
         private const float EarthPitch = 54f;
 
         private const string HighResSpherePath = "Assets/Spacewalk/Models/HighResEarthSphere.asset";
+        private const string LowResSpherePath = "Assets/Spacewalk/Models/LowResSphere.asset";
         private const string HardwarePath = "Assets/Spacewalk/Models/ServiceHardware.glb";
         private const string AmbienceAudioPath = "Assets/Spacewalk/Audio/Spacewalk_Ambience.mp3";
         private const string CupolaMusicAudioPath = "Assets/Spacewalk/Resources/Audio/cupola_space_ambience.ogg";
@@ -359,29 +360,49 @@ namespace Spacewalk.Editor
                 {
                     CreateOrLoadSmoothSphereMesh();
                 }
+
+                Mesh lowRes = AssetDatabase.LoadAssetAtPath<Mesh>(LowResSpherePath);
+                if (lowRes == null || NeedsLowResSphereUpgrade(lowRes))
+                {
+                    CreateOrLoadLowResSphereMesh();
+                }
+
+                Mesh aurora = AssetDatabase.LoadAssetAtPath<Mesh>("Assets/Spacewalk/Models/PolarAurora.asset");
+                if (aurora != null && (aurora.isReadable || MeshUtility.GetMeshCompression(aurora) == ModelImporterMeshCompression.Off))
+                {
+                    ApplyMeshOptimization(aurora);
+                    AssetDatabase.SaveAssets();
+                }
             };
+        }
+
+        private static void ApplyMeshOptimization(Mesh mesh)
+        {
+            if (mesh == null) return;
+            MeshUtility.SetMeshCompression(mesh, ModelImporterMeshCompression.Medium);
+            var so = new SerializedObject(mesh);
+            var readableProp = so.FindProperty("m_IsReadable");
+            if (readableProp != null && readableProp.boolValue)
+            {
+                readableProp.boolValue = false;
+                so.ApplyModifiedPropertiesWithoutUndo();
+            }
+            EditorUtility.SetDirty(mesh);
         }
 
         private static bool NeedsEarthSphereUpgrade(Mesh mesh)
         {
-            if (mesh == null || mesh.vertexCount < 20000) return true;
-            var verts = mesh.vertices;
-            var tris = mesh.triangles;
-            if (verts == null || tris == null || tris.Length < 6) return true;
+            // Target 96x64 (6,305 verts, 12,288 tris), compressed & non-readable
+            if (mesh == null || mesh.vertexCount != 97 * 65) return true;
+            if (mesh.isReadable || MeshUtility.GetMeshCompression(mesh) == ModelImporterMeshCompression.Off) return true;
+            return false;
+        }
 
-            // Verify outward-facing clockwise winding (Unity left-handed: cross(e1, e2) aligns with outward normal)
-            for (int i = 0; i + 2 < tris.Length; i += 3)
-            {
-                Vector3 a = verts[tris[i]];
-                Vector3 b = verts[tris[i + 1]];
-                Vector3 c = verts[tris[i + 2]];
-                Vector3 faceN = Vector3.Cross(b - a, c - a);
-                if (faceN.sqrMagnitude > 1e-10f)
-                {
-                    Vector3 center = (a + b + c) * (1f / 3f);
-                    return Vector3.Dot(faceN, center) < 0f;
-                }
-            }
+        private static bool NeedsLowResSphereUpgrade(Mesh mesh)
+        {
+            // Target 48x32 (1,617 verts, 3,072 tris), compressed & non-readable
+            if (mesh == null || mesh.vertexCount != 49 * 33) return true;
+            if (mesh.isReadable || MeshUtility.GetMeshCompression(mesh) == ModelImporterMeshCompression.Off) return true;
             return false;
         }
 
@@ -389,9 +410,18 @@ namespace Spacewalk.Editor
         {
             Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(HighResSpherePath);
             if (existing != null && !NeedsEarthSphereUpgrade(existing)) return existing;
+            return BuildAndSaveUvSphere(existing, HighResSpherePath, "HighResEarthSphere", 96, 64);
+        }
 
-            const int lonSegs = 192;
-            const int latSegs = 128;
+        private static Mesh CreateOrLoadLowResSphereMesh()
+        {
+            Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(LowResSpherePath);
+            if (existing != null && !NeedsLowResSphereUpgrade(existing)) return existing;
+            return BuildAndSaveUvSphere(existing, LowResSpherePath, "LowResSphere", 48, 32);
+        }
+
+        private static Mesh BuildAndSaveUvSphere(Mesh existing, string assetPath, string meshName, int lonSegs, int latSegs)
+        {
             int vertCount = (lonSegs + 1) * (latSegs + 1);
             var verts = new Vector3[vertCount];
             var norms = new Vector3[vertCount];
@@ -434,9 +464,9 @@ namespace Spacewalk.Editor
                 }
             }
 
-            Mesh mesh = existing != null ? existing : new Mesh { name = "HighResEarthSphere" };
+            Mesh mesh = existing != null ? existing : new Mesh { name = meshName };
             mesh.Clear();
-            mesh.indexFormat = IndexFormat.UInt32;
+            mesh.indexFormat = vertCount > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16;
             mesh.vertices = verts;
             mesh.normals = norms;
             mesh.uv = uvs;
@@ -445,12 +475,9 @@ namespace Spacewalk.Editor
 
             if (existing == null)
             {
-                AssetDatabase.CreateAsset(mesh, HighResSpherePath);
+                AssetDatabase.CreateAsset(mesh, assetPath);
             }
-            else
-            {
-                EditorUtility.SetDirty(mesh);
-            }
+            ApplyMeshOptimization(mesh);
             AssetDatabase.SaveAssets();
             return mesh;
         }
@@ -685,6 +712,7 @@ namespace Spacewalk.Editor
             earthFill.color = new Color(0.45f, 0.74f, 1.0f);
             earthFill.intensity = 0.45f;
             earthFill.shadows = LightShadows.None;
+            earthFill.enabled = false; // Additional lights disabled in URP mobile/PC pipelines
             earthBounceGo.transform.rotation = Quaternion.Euler(-72f, 15f, 0f);
 
             // 2. Photorealistic 3-Layer NASA Earth below the ISS
@@ -692,10 +720,11 @@ namespace Spacewalk.Editor
             earthRoot.transform.position = Vector3.down * (EarthRadius + OrbitAltitude);
             earthRoot.transform.rotation = Quaternion.AngleAxis(EarthPitch, Vector3.right) * Quaternion.Euler(0f, 102f, 0f);
 
+            Mesh lowResSphere = CreateOrLoadLowResSphereMesh();
             CreateSmoothSphere("Earth_Surface", earthRoot.transform, smoothSphere, 2f * EarthRadius, mats.earthSurface);
             GameObject earthClouds = CreateSmoothSphere("Earth_Clouds", earthRoot.transform, smoothSphere, 2f * (EarthRadius + 8000f), mats.earthClouds);
             earthClouds.transform.localRotation = Quaternion.Euler(0f, 115f, 0f);
-            CreateSmoothSphere("Earth_AtmosphereHalo", earthRoot.transform, smoothSphere, 2f * (EarthRadius + AtmosphereHeight), mats.earthRim);
+            CreateSmoothSphere("Earth_AtmosphereHalo", earthRoot.transform, lowResSphere, 2f * (EarthRadius + AtmosphereHeight), mats.earthRim);
             CreatePolarAurora(earthRoot.transform);
 
             // 3. Real NASA International Space Station (ISS_stationary.glb)
@@ -712,7 +741,7 @@ namespace Spacewalk.Editor
             if (stationBounds.size.x > 0f)
                 issInstance.transform.localScale *= 109f / stationBounds.size.x;
 
-            GameObject spacecraftLobbyRoot = BuildPanorama(smoothSphere,
+            GameObject spacecraftLobbyRoot = BuildPanorama(lowResSphere,
                 out Transform lobbyMenuMount, out Transform lobbyInfoBoardMount);
             Transform lobbyPlayerSlot = spacecraftLobbyRoot.transform;
 
@@ -737,6 +766,20 @@ namespace Spacewalk.Editor
                 out Transform[] zaryaStbdHinges,
                 out Vector3 zaryaStbdRootPos,
                 out Vector3 zaryaStbdOutwardDir);
+
+            // Mark non-moving ISS modules as BatchingStatic for Static Batching (skip animated Zarya solar wings)
+            var animatedIssNodes = new HashSet<Transform>();
+            if (zaryaPortPanels != null) foreach (var p in zaryaPortPanels) if (p != null) animatedIssNodes.Add(p);
+            if (zaryaPortHinges != null) foreach (var h in zaryaPortHinges) if (h != null) animatedIssNodes.Add(h);
+            if (zaryaStbdPanels != null) foreach (var p in zaryaStbdPanels) if (p != null) animatedIssNodes.Add(p);
+            if (zaryaStbdHinges != null) foreach (var h in zaryaStbdHinges) if (h != null) animatedIssNodes.Add(h);
+            foreach (var r in issInstance.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (!animatedIssNodes.Contains(r.transform))
+                {
+                    GameObjectUtility.SetStaticEditorFlags(r.gameObject, StaticEditorFlags.BatchingStatic);
+                }
+            }
 
             Bounds cupolaBounds = GetNodeBounds(issInstance.transform, "38 Cupola", ownRendererOnly: false,
                 fallback: new Bounds(new Vector3(-7.0f, -2.6f, 0f), new Vector3(3.0f, 1.8f, 3.0f)));
@@ -869,6 +912,7 @@ namespace Spacewalk.Editor
             var urpCam = camGo.AddComponent<UniversalAdditionalCameraData>();
             urpCam.antialiasing = AntialiasingMode.None;
             urpCam.renderPostProcessing = false;
+            urpCam.renderShadows = false;
             urpCam.allowXRRendering = true;
 
             var tpd = camGo.AddComponent<TrackedPoseDriver>();
@@ -888,7 +932,7 @@ namespace Spacewalk.Editor
                 interactorInstance.transform.localScale = Vector3.one * 0.45f;
             }
 
-            // Subtle Helmet Headlamp
+            // Subtle Helmet Headlamp (disabled while URP additional lights are off)
             GameObject lampGo = new GameObject("HelmetHeadlamp");
             lampGo.transform.SetParent(camGo.transform, false);
             Light lamp = lampGo.AddComponent<Light>();
@@ -896,6 +940,8 @@ namespace Spacewalk.Editor
             lamp.range = 14f;
             lamp.spotAngle = 56f;
             lamp.intensity = 0.95f;
+            lamp.shadows = LightShadows.None;
+            lamp.enabled = false;
             lamp.color = new Color(0.96f, 0.98f, 1.0f);
 
             // Mount First-Person Rigged Spacesuit (real astronaut chest + rigged arms/gloved hands + wrist UI mounts)
@@ -969,6 +1015,17 @@ namespace Spacewalk.Editor
             GameObject esGo = new GameObject("EventSystem");
             esGo.AddComponent<EventSystem>();
             esGo.AddComponent<InputSystemUIInputModule>();
+
+            // Disable shadows & unused reflection probes on every renderer in the built scene
+            foreach (var rootGo in scene.GetRootGameObjects())
+            {
+                foreach (var rend in rootGo.GetComponentsInChildren<Renderer>(true))
+                {
+                    rend.shadowCastingMode = ShadowCastingMode.Off;
+                    rend.receiveShadows = false;
+                    rend.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                }
+            }
 
             EditorSceneManager.SaveScene(scene, ScenePath);
             AddSceneToBuildSettings(ScenePath);
@@ -1520,7 +1577,7 @@ namespace Spacewalk.Editor
             mesh.SetUVs(0, uv);
             mesh.SetTriangles(indices, 0);
             mesh.bounds = new Bounds(Vector3.zero, Vector3.one * (2f * (EarthRadius + 335000f)));
-            EditorUtility.SetDirty(mesh);
+            ApplyMeshOptimization(mesh);
             var material = CreateOrUpdateMat("M_PolarAurora", "Spacewalk/PolarAurora", null);
             var curtain = new GameObject("Earth_PolarAurora");
             curtain.transform.SetParent(parent, false);
@@ -2296,6 +2353,7 @@ namespace Spacewalk.Editor
             var urpCam = camGo.AddComponent<UniversalAdditionalCameraData>();
             urpCam.antialiasing = AntialiasingMode.None;
             urpCam.renderPostProcessing = false;
+            urpCam.renderShadows = false;
             urpCam.allowXRRendering = true;
 
             var tpd = camGo.AddComponent<TrackedPoseDriver>();

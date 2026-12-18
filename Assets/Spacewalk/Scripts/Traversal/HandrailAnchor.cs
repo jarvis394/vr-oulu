@@ -52,7 +52,7 @@ namespace Spacewalk
             if (snapInteractable != null)
             {
                 // Don't allow snapping to the anchor you are already locked into
-                snapInteractable.isInteractable = !occupied;
+                snapInteractable.SetInteractable(!occupied);
             }
             if (beaconRingRenderer != null)
             {

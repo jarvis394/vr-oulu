@@ -324,7 +324,7 @@ namespace Spacewalk
 
             if (crankInteractable != null)
             {
-                crankInteractable.isInteractable = isTaskActive && !wingDone;
+                crankInteractable.SetInteractable(isTaskActive && !wingDone);
             }
 
             if (crankRenderer != null)

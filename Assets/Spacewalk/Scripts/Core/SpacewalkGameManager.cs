@@ -660,15 +660,16 @@ namespace Spacewalk
 
         private void ApplyLobbyNoShadows()
         {
-            if (lobbyShadowsDisabledApplied || spacecraftLobbyRoot == null) return;
+            if (lobbyShadowsDisabledApplied) return;
             lobbyShadowsDisabledApplied = true;
 
-            foreach (var r in spacecraftLobbyRoot.GetComponentsInChildren<Renderer>(true))
+            foreach (var r in FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 r.receiveShadows = false;
+                r.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
             }
-            foreach (var l in spacecraftLobbyRoot.GetComponentsInChildren<Light>(true))
+            foreach (var l in FindObjectsByType<Light>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
                 l.shadows = LightShadows.None;
             }
@@ -677,10 +678,9 @@ namespace Spacewalk
         private void SyncMainLightShadowsForLobby(bool inLobby)
         {
             if (orbitalSunLightComp == null) return;
-            LightShadows desired = inLobby ? LightShadows.None : LightShadows.Soft;
-            if (orbitalSunLightComp.shadows != desired)
+            if (orbitalSunLightComp.shadows != LightShadows.None)
             {
-                orbitalSunLightComp.shadows = desired;
+                orbitalSunLightComp.shadows = LightShadows.None;
             }
         }
 

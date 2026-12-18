@@ -280,12 +280,12 @@ namespace Spacewalk
 
             if (frequencyDialInteractable != null)
             {
-                frequencyDialInteractable.isInteractable = isTaskActive && !done;
+                frequencyDialInteractable.SetInteractable(isTaskActive && !done);
                 frequencyDialInteractable.promptLabel = $"Frequency {curFreq}/{MaxPos} (Twist L/R)";
             }
             if (amplitudeDialInteractable != null)
             {
-                amplitudeDialInteractable.isInteractable = isTaskActive && !done;
+                amplitudeDialInteractable.SetInteractable(isTaskActive && !done);
                 amplitudeDialInteractable.promptLabel = $"Amplitude {curAmp}/{MaxPos} (Twist L/R)";
             }
 

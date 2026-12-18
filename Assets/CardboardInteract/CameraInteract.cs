@@ -39,6 +39,12 @@ public class CameraInteract : MonoBehaviour
     int twistVisual = 0;
     bool rollReset = true;
     float twistLostTimer = 0f;
+    Material dwellCircleMat;
+    Transform twistCrosshairChild;
+    bool dwellFlipped;
+    float lastDwellCutoff = -1f;
+    static readonly int CutoffPropId = Shader.PropertyToID("_Cutoff");
+    static readonly int MainTexPropId = Shader.PropertyToID("_MainTex");
 
     public static RaycastHit GetLatestHit() { return hit; }
     public static Transform GetPlayerTransform()
@@ -50,6 +56,15 @@ public class CameraInteract : MonoBehaviour
     private void Start()
     {
         instance = this;
+        if (dwellCircle != null)
+        {
+            var r = dwellCircle.GetComponent<Renderer>();
+            if (r != null) dwellCircleMat = r.sharedMaterial;
+        }
+        if (twistCrosshair != null && twistCrosshair.transform.childCount > 0)
+        {
+            twistCrosshairChild = twistCrosshair.transform.GetChild(0);
+        }
     }
 
     void Update()
@@ -125,9 +140,11 @@ public class CameraInteract : MonoBehaviour
             }
         }
 
-        reticle.SetActive(selected && lastMode == InteractMode.Dwell);
+        bool showReticle = selected && lastMode == InteractMode.Dwell;
+        if (reticle != null && reticle.activeSelf != showReticle) reticle.SetActive(showReticle);
 
-        dwellCircle.SetActive(selected && lastMode == InteractMode.Dwell && Time.time - timer < dwellTimer);
+        bool showDwell = selected && lastMode == InteractMode.Dwell && Time.time - timer < dwellTimer;
+        if (dwellCircle != null && dwellCircle.activeSelf != showDwell) dwellCircle.SetActive(showDwell);
         if(selected && lastMode == InteractMode.Dwell)
         {
             if(Time.time-timer > dwellTimer && timer > 0)
@@ -146,41 +163,70 @@ public class CameraInteract : MonoBehaviour
             {
                 CurrentDwellProgress = 0f;
             }
-            dwellCircle.GetComponent<Renderer>().sharedMaterial.SetFloat("_Cutoff", Mathf.Clamp(1.15f - (Time.time - timer) / dwellTimer * 1.15f, 0.0f, 1.0f));
+            if (dwellCircleMat != null)
+            {
+                float cutoff = Mathf.Clamp(1.15f - (Time.time - timer) / dwellTimer * 1.15f, 0.0f, 1.0f);
+                if (Mathf.Abs(cutoff - lastDwellCutoff) > 0.001f)
+                {
+                    dwellCircleMat.SetFloat(CutoffPropId, cutoff);
+                    lastDwellCutoff = cutoff;
+                }
+            }
         }
         else
         {
             CurrentDwellProgress = 0f;
         }
 
-        dwellCircle.GetComponent<Renderer>().sharedMaterial.SetTextureOffset("_MainTex", Vector2.up * 0.27f);
-        dwellCircle.GetComponent<Renderer>().sharedMaterial.SetTextureScale("_MainTex", Vector2.one);
+        if (dwellCircleMat != null && dwellFlipped)
+        {
+            dwellCircleMat.SetTextureOffset(MainTexPropId, Vector2.up * 0.27f);
+            dwellCircleMat.SetTextureScale(MainTexPropId, Vector2.one);
+            dwellFlipped = false;
+        }
 
-        twistCrosshair.SetActive(selected && lastMode == InteractMode.Twist && twistVisual == 0);
+        bool showTwist = selected && lastMode == InteractMode.Twist && twistVisual == 0;
+        if (twistCrosshair != null && twistCrosshair.activeSelf != showTwist) twistCrosshair.SetActive(showTwist);
         if(lastMode == InteractMode.Twist)
         {
-            Quaternion straightRot = Quaternion.LookRotation(transform.forward, Vector3.left);
             Vector3 crosshairEuler = new Vector3(0, -90, 90);
             crosshairEuler.x = transform.rotation.eulerAngles.z;
             crosshairEuler.x = crosshairEuler.x > 180 ? crosshairEuler.x-360 : crosshairEuler.x;
             float angdiff = (crosshairEuler.x-startAngle)*twistMultiplier;
             crosshairEuler.x = Mathf.Clamp(angdiff, -45f, 45f);
 
-            otherCrosshair.color = rollReset ? Color.green : Color.red;
-
-            if(angdiff < 0 && selected)
+            if (otherCrosshair != null)
             {
-                dwellCircle.GetComponent<Renderer>().sharedMaterial.SetTextureOffset("_MainTex", Vector2.up * 0.72f);
-                dwellCircle.GetComponent<Renderer>().sharedMaterial.SetTextureScale("_MainTex", new Vector2(1, -1));
+                Color targetCol = rollReset ? Color.green : Color.red;
+                if (otherCrosshair.color != targetCol) otherCrosshair.color = targetCol;
+            }
+
+            if(angdiff < 0 && selected && dwellCircleMat != null && !dwellFlipped)
+            {
+                dwellCircleMat.SetTextureOffset(MainTexPropId, Vector2.up * 0.72f);
+                dwellCircleMat.SetTextureScale(MainTexPropId, new Vector2(1, -1));
+                dwellFlipped = true;
             }
 
             if (Mathf.Abs(angdiff) > 5f && selected)
             {
-                dwellCircle.SetActive(twistVisual == 1 && rollReset);
-                dwellCircle.GetComponent<Renderer>().sharedMaterial.SetFloat("_Cutoff", 1f - (Mathf.Abs(angdiff)-5) / 40f);
+                bool showTwistDwell = twistVisual == 1 && rollReset;
+                if (dwellCircle != null && dwellCircle.activeSelf != showTwistDwell) dwellCircle.SetActive(showTwistDwell);
+                if (dwellCircleMat != null)
+                {
+                    float cutoff = 1f - (Mathf.Abs(angdiff)-5) / 40f;
+                    if (Mathf.Abs(cutoff - lastDwellCutoff) > 0.001f)
+                    {
+                        dwellCircleMat.SetFloat(CutoffPropId, cutoff);
+                        lastDwellCutoff = cutoff;
+                    }
+                }
             }
 
-            twistCrosshair.transform.GetChild(0).localRotation = Quaternion.Euler(crosshairEuler);
+            if (twistCrosshairChild != null)
+            {
+                twistCrosshairChild.localRotation = Quaternion.Euler(crosshairEuler);
+            }
             if ((angdiff <= -45f || angdiff >= 45f) && rollReset && selected)
             {
                 selected.SendMessage("Interact");

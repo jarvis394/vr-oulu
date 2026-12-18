@@ -45,9 +45,15 @@ namespace Spacewalk
                 if (col != null) Destroy(col);
 
                 var rend = go.GetComponent<Renderer>();
-                if (rend != null && debrisMaterial != null)
+                if (rend != null)
                 {
-                    rend.sharedMaterial = debrisMaterial;
+                    if (debrisMaterial != null)
+                    {
+                        rend.sharedMaterial = debrisMaterial;
+                    }
+                    rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    rend.receiveShadows = false;
+                    rend.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
                 }
 
                 go.SetActive(false);

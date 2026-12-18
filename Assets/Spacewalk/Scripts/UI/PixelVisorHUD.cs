@@ -103,6 +103,27 @@ namespace Spacewalk
         private string currentToast = "";
         private bool hudVisible;
 
+        // Cached telemetry state to prevent per-frame string allocations & Canvas rebuilds
+        private int lastScore = int.MinValue;
+        private int lastO2TotalSec = int.MinValue;
+        private int lastSuitPct = int.MinValue;
+        private int lastTaskPct = int.MinValue;
+        private bool lastFreelook;
+        private bool telemetryCacheValid;
+        private string lastGaugeLabel;
+        private int lastDebrisMode = -1; // 0=clear, 1=toast, 2=warn
+        private int lastDebrisSec = int.MinValue;
+        private bool lastDebrisBlink;
+        private EVARole lastDebrisRole = (EVARole)(-1);
+        private string lastDebrisTaskTitle;
+        private string lastDebrisToast;
+        private int lastPromptIconIdx = -1;
+        private string lastPromptText;
+        private int lastTpHere = int.MinValue;
+        private int lastTpMission = int.MinValue;
+        private bool lastTpFreelook;
+        private bool lastTpValid;
+
         private static readonly int VrLensModePropId = Shader.PropertyToID("_VrLensMode");
 
         private static readonly Color ColCyan = new Color(0.32f, 0.78f, 1.0f, 1f);
@@ -170,11 +191,20 @@ namespace Spacewalk
 
         private void HandleLanguageChanged(SpacewalkLanguage _)
         {
+            InvalidateTelemetryCache();
             RefreshStaticLocalizedLabels();
             if (cachedAnchors != null)
             {
                 ConfigureTeleportStations(cachedAnchors, cachedTasks);
             }
+        }
+
+        private void InvalidateTelemetryCache()
+        {
+            telemetryCacheValid = false;
+            lastDebrisMode = -1;
+            lastPromptText = null;
+            lastTpValid = false;
         }
 
         private void RefreshStaticLocalizedLabels()
@@ -395,8 +425,12 @@ namespace Spacewalk
         {
             if (reticleProgressRing == null) return;
             float clamped = Mathf.Clamp01(dwellProgress);
-            reticleProgressRing.fillAmount = clamped;
-            reticleProgressRing.enabled = clamped > 0.005f;
+            bool show = clamped > 0.005f;
+            if (reticleProgressRing.enabled != show) reticleProgressRing.enabled = show;
+            if (show && Mathf.Abs(reticleProgressRing.fillAmount - clamped) > 0.002f)
+            {
+                reticleProgressRing.fillAmount = clamped;
+            }
         }
 
         public void ShowToast(string message)
@@ -443,62 +477,125 @@ namespace Spacewalk
                 {
                     int sec = Mathf.Max(0, Mathf.CeilToInt(state.debrisNextTime - state.missionTime));
                     bool blink = Mathf.FloorToInt(Time.time * 5f) % 2 == 0;
-                    debrisCardBg.color = blink ? PixelFontFactory.OculusAlertRed : PixelFontFactory.OculusAlertAmber;
-                    if (debrisIconImg != null) debrisIconImg.color = ColWhite;
-                    debrisTitleLabel.SetText(SpacewalkLocalization.T($"Debris Alert  {sec}s", $"Romuhälytys  {sec} s"));
-                    debrisTitleLabel.SetColor(ColWhite);
-                    debrisSubLabel.SetText(SpacewalkLocalization.T("Look down at your gold shield", "Katso alas kultaiseen kilpeesi"));
-                    debrisSubLabel.SetColor(ColWhite);
+                    if (lastDebrisMode != 2 || lastDebrisBlink != blink)
+                    {
+                        debrisCardBg.color = blink ? PixelFontFactory.OculusAlertRed : PixelFontFactory.OculusAlertAmber;
+                        lastDebrisBlink = blink;
+                    }
+                    if (lastDebrisMode != 2)
+                    {
+                        if (debrisIconImg != null) debrisIconImg.color = ColWhite;
+                        debrisTitleLabel.SetColor(ColWhite);
+                        debrisSubLabel.SetText(SpacewalkLocalization.T("Look down at your gold shield", "Katso alas kultaiseen kilpeesi"));
+                        debrisSubLabel.SetColor(ColWhite);
+                        lastDebrisSec = int.MinValue;
+                        lastDebrisMode = 2;
+                    }
+                    if (sec != lastDebrisSec)
+                    {
+                        lastDebrisSec = sec;
+                        debrisTitleLabel.SetText(SpacewalkLocalization.T($"Debris Alert  {sec}s", $"Romuhälytys  {sec} s"));
+                    }
                 }
                 else if (toastTimer > 0f && !string.IsNullOrEmpty(currentToast))
                 {
-                    debrisCardBg.color = new Color(0.10f, 0.24f, 0.38f, 0.96f);
-                    if (debrisIconImg != null) debrisIconImg.color = ColCyan;
-                    debrisTitleLabel.SetText(SpacewalkLocalization.TranslateRuntimeText(taskTitle));
-                    debrisTitleLabel.SetColor(ColWhite);
-                    debrisSubLabel.SetText(currentToast);
-                    debrisSubLabel.SetColor(ColCyan);
+                    if (lastDebrisMode != 1 || lastDebrisTaskTitle != taskTitle || lastDebrisToast != currentToast)
+                    {
+                        debrisCardBg.color = new Color(0.10f, 0.24f, 0.38f, 0.96f);
+                        if (debrisIconImg != null) debrisIconImg.color = ColCyan;
+                        debrisTitleLabel.SetText(SpacewalkLocalization.TranslateRuntimeText(taskTitle));
+                        debrisTitleLabel.SetColor(ColWhite);
+                        debrisSubLabel.SetText(currentToast);
+                        debrisSubLabel.SetColor(ColCyan);
+                        lastDebrisMode = 1;
+                        lastDebrisTaskTitle = taskTitle;
+                        lastDebrisToast = currentToast;
+                    }
                 }
                 else
                 {
-                    debrisCardBg.color = PixelFontFactory.OculusTileIdle;
-                    if (debrisIconImg != null) debrisIconImg.color = ColOk;
-                    debrisTitleLabel.SetText(SpacewalkLocalization.T("Debris Clear", "Reitti selvä"));
-                    debrisTitleLabel.SetColor(ColWhite);
-                    string roleTask = $"{SpacewalkLocalization.RoleName(localRole)}   {SpacewalkLocalization.TranslateRuntimeText(taskTitle)}";
-                    debrisSubLabel.SetText(roleTask);
-                    debrisSubLabel.SetColor(PixelFontFactory.OculusTextSubtle);
+                    if (lastDebrisMode != 0 || lastDebrisRole != localRole || lastDebrisTaskTitle != taskTitle)
+                    {
+                        debrisCardBg.color = PixelFontFactory.OculusTileIdle;
+                        if (debrisIconImg != null) debrisIconImg.color = ColOk;
+                        debrisTitleLabel.SetText(SpacewalkLocalization.T("Debris Clear", "Reitti selvä"));
+                        debrisTitleLabel.SetColor(ColWhite);
+                        string roleTask = $"{SpacewalkLocalization.RoleName(localRole)}   {SpacewalkLocalization.TranslateRuntimeText(taskTitle)}";
+                        debrisSubLabel.SetText(roleTask);
+                        debrisSubLabel.SetColor(PixelFontFactory.OculusTextSubtle);
+                        lastDebrisMode = 0;
+                        lastDebrisRole = localRole;
+                        lastDebrisTaskTitle = taskTitle;
+                    }
                 }
             }
 
             // --- TELEPORTATION MENU LIVE HIGHLIGHTS ---
             if (teleportMenuOpen)
             {
-                for (int i = 0; i < teleportCards.Count; i++)
+                if (!lastTpValid || lastTpHere != currentAnchorIndex || lastTpMission != activeTaskAnchorIndex || lastTpFreelook != freelook)
                 {
-                    var card = teleportCards[i];
-                    bool isHere = card.anchorIndex == currentAnchorIndex;
-                    bool isMission = !freelook && card.anchorIndex == activeTaskAnchorIndex;
-                    card.button?.SetSelected(isMission);
-                    if (card.subLabel != null)
+                    lastTpValid = true;
+                    lastTpHere = currentAnchorIndex;
+                    lastTpMission = activeTaskAnchorIndex;
+                    lastTpFreelook = freelook;
+                    for (int i = 0; i < teleportCards.Count; i++)
                     {
-                        if (isHere) card.subLabel.SetText(SpacewalkLocalization.T("Current location", "Nykyinen sijainti"));
-                        else if (isMission) card.subLabel.SetText(SpacewalkLocalization.T("Active task", "Aktiivinen tehtävä"));
-                        else card.subLabel.SetText(card.anchorIndex >= 4 ? SpacewalkLocalization.T("Viewpoint", "Näköala") : SpacewalkLocalization.T("Station", "Asema"));
+                        var card = teleportCards[i];
+                        bool isHere = card.anchorIndex == currentAnchorIndex;
+                        bool isMission = !freelook && card.anchorIndex == activeTaskAnchorIndex;
+                        card.button?.SetSelected(isMission);
+                        if (card.subLabel != null)
+                        {
+                            if (isHere) card.subLabel.SetText(SpacewalkLocalization.T("Current location", "Nykyinen sijainti"));
+                            else if (isMission) card.subLabel.SetText(SpacewalkLocalization.T("Active task", "Aktiivinen tehtävä"));
+                            else card.subLabel.SetText(card.anchorIndex >= 4 ? SpacewalkLocalization.T("Viewpoint", "Näköala") : SpacewalkLocalization.T("Station", "Asema"));
+                        }
                     }
                 }
             }
+            else
+            {
+                lastTpValid = false;
+            }
 
             // --- RIGHT WRIST: Oculus Suit Telemetry (Labels Left, Values Right) ---
-            int o2Min = Mathf.FloorToInt(state.o2Seconds / 60f);
-            int o2Sec = Mathf.FloorToInt(state.o2Seconds % 60f);
-            string o2Str = freelook ? SpacewalkLocalization.T("Unlimited", "Rajaton") : $"{o2Min}:{o2Sec:00}";
+            int o2TotalSec = Mathf.FloorToInt(state.o2Seconds);
+            int suitPct = Mathf.RoundToInt(state.suitIntegrity);
+            int taskPct = Mathf.RoundToInt(state.taskStability * 100f);
 
-            if (rightScoreValueLabel != null) rightScoreValueLabel.SetText(state.score.ToString());
-            if (rightO2ValueLabel != null) rightO2ValueLabel.SetText(o2Str);
-            if (rightSuitValueLabel != null) rightSuitValueLabel.SetText($"{Mathf.RoundToInt(state.suitIntegrity)}%");
-            if (rightTaskNameLabel != null) rightTaskNameLabel.SetText(freelook ? SpacewalkLocalization.T("Mode", "Tila") : gaugeLabel);
-            if (rightTaskValueLabel != null) rightTaskValueLabel.SetText(freelook ? SpacewalkLocalization.T("Free Roam", "Vapaa lento") : $"{Mathf.RoundToInt(state.taskStability * 100f)}%");
+            if (!telemetryCacheValid || state.score != lastScore)
+            {
+                lastScore = state.score;
+                if (rightScoreValueLabel != null) rightScoreValueLabel.SetText(state.score.ToString());
+            }
+            if (!telemetryCacheValid || freelook != lastFreelook || (!freelook && o2TotalSec != lastO2TotalSec))
+            {
+                lastO2TotalSec = o2TotalSec;
+                if (rightO2ValueLabel != null)
+                {
+                    int o2Min = o2TotalSec / 60;
+                    int o2Sec = o2TotalSec % 60;
+                    rightO2ValueLabel.SetText(freelook ? SpacewalkLocalization.T("Unlimited", "Rajaton") : $"{o2Min}:{o2Sec:00}");
+                }
+            }
+            if (!telemetryCacheValid || suitPct != lastSuitPct)
+            {
+                lastSuitPct = suitPct;
+                if (rightSuitValueLabel != null) rightSuitValueLabel.SetText($"{suitPct}%");
+            }
+            if (!telemetryCacheValid || freelook != lastFreelook || (!freelook && lastGaugeLabel != gaugeLabel))
+            {
+                lastGaugeLabel = gaugeLabel;
+                if (rightTaskNameLabel != null) rightTaskNameLabel.SetText(freelook ? SpacewalkLocalization.T("Mode", "Tila") : gaugeLabel);
+            }
+            if (!telemetryCacheValid || freelook != lastFreelook || (!freelook && taskPct != lastTaskPct))
+            {
+                lastTaskPct = taskPct;
+                if (rightTaskValueLabel != null) rightTaskValueLabel.SetText(freelook ? SpacewalkLocalization.T("Free Roam", "Vapaa lento") : $"{taskPct}%");
+            }
+            lastFreelook = freelook;
+            telemetryCacheValid = true;
 
             SetBar(o2Fill, freelook ? 1f : state.o2Seconds / SpacewalkConstants.DefaultO2Seconds, state.o2Seconds < 45f ? ColAlert : PixelFontFactory.OculusTileActive);
             SetBar(suitFill, state.suitIntegrity / 100f, state.suitIntegrity <= 25f ? ColAlert : (state.suitIntegrity <= 50f ? ColAmber : ColOk));
@@ -508,23 +605,23 @@ namespace Spacewalk
             bool hasTarget = !hoveringVRButton && hoveredTarget != null && hoveredTarget.isInteractable;
             if (reticleCenterDot != null)
             {
-                if (debrisWarn) reticleCenterDot.color = ColAlert;
-                else if (hoveringVRButton) reticleCenterDot.color = PixelFontFactory.OculusTileActive;
-                else if (hasTarget) reticleCenterDot.color = ColOk;
-                else reticleCenterDot.color = ColWhite;
+                Color dotCol = debrisWarn ? ColAlert : (hoveringVRButton ? PixelFontFactory.OculusTileActive : (hasTarget ? ColOk : ColWhite));
+                if (reticleCenterDot.color != dotCol) reticleCenterDot.color = dotCol;
             }
             UpdateReticleProgressRing(dwellProgress);
 
             if (worldPromptCanvas != null)
             {
-                worldPromptCanvas.gameObject.SetActive(hasTarget);
+                if (worldPromptCanvas.gameObject.activeSelf != hasTarget)
+                    worldPromptCanvas.gameObject.SetActive(hasTarget);
                 if (hasTarget)
                 {
                     PositionWorldPromptAt(hoveredTarget);
 
                     int iconIdx = Mathf.Clamp(hoveredTarget.iconIndex, 0, 3);
-                    if (runtimeSprites != null && iconIdx < runtimeSprites.Length && runtimeSprites[iconIdx] != null)
+                    if (iconIdx != lastPromptIconIdx && runtimeSprites != null && iconIdx < runtimeSprites.Length && runtimeSprites[iconIdx] != null)
                     {
+                        lastPromptIconIdx = iconIdx;
                         promptIconImg.sprite = runtimeSprites[iconIdx];
                     }
 
@@ -533,10 +630,14 @@ namespace Spacewalk
                     {
                         labelText = SpacewalkLocalization.T("Shield Cover Active", "Suojakilpi aktiivinen");
                     }
-                    promptTitleLabel.SetText(labelText);
+                    if (labelText != lastPromptText)
+                    {
+                        lastPromptText = labelText;
+                        promptTitleLabel.SetText(labelText);
+                    }
 
                     bool showDwell = dwellProgress > 0.01f;
-                    if (promptDwellBgGo != null) promptDwellBgGo.SetActive(showDwell);
+                    if (promptDwellBgGo != null && promptDwellBgGo.activeSelf != showDwell) promptDwellBgGo.SetActive(showDwell);
                     if (showDwell) SetBar(promptDwellFill, dwellProgress, PixelFontFactory.OculusTileActive);
                 }
             }
@@ -1109,7 +1210,10 @@ namespace Spacewalk
             fRt.offsetMax = Vector2.zero;
             var fImg = fillGo.GetComponent<Image>();
             fImg.sprite = PixelFontFactory.GetPillSprite();
-            fImg.type = Image.Type.Sliced;
+            fImg.type = Image.Type.Filled;
+            fImg.fillMethod = Image.FillMethod.Horizontal;
+            fImg.fillOrigin = (int)Image.OriginHorizontal.Left;
+            fImg.fillAmount = 1f;
             fImg.color = color;
             fImg.raycastTarget = false;
             if (alwaysOnTop) ApplyAlwaysOnTop(fImg);
@@ -1213,8 +1317,11 @@ namespace Spacewalk
         private static void SetBar(Image fill, float frac, Color col)
         {
             if (fill == null) return;
-            fill.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(frac), 1f);
-            fill.color = col;
+            float clamped = Mathf.Clamp01(frac);
+            if (Mathf.Abs(fill.fillAmount - clamped) > 0.002f)
+                fill.fillAmount = clamped;
+            if (fill.color != col)
+                fill.color = col;
         }
     }
 }

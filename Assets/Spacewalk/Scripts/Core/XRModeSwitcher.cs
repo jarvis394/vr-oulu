@@ -171,7 +171,7 @@ namespace Spacewalk
                 if (hz > maxHz) maxHz = hz;
             }
 
-            Application.targetFrameRate = Mathf.Max(120, Mathf.RoundToInt((float)maxHz));
+            Application.targetFrameRate = Mathf.Clamp(Mathf.RoundToInt((float)maxHz), 60, 120);
         }
 
 #if !UNITY_EDITOR
@@ -217,11 +217,7 @@ namespace Spacewalk
 
             Api.UpdateScreenParams();
 
-            if (!Api.HasDeviceParams())
-            {
-                Api.ScanDeviceParams();
-            }
-            else if (Api.HasNewDeviceParams())
+            if (Api.HasNewDeviceParams())
             {
                 Api.ReloadDeviceParams();
             }

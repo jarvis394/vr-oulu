@@ -282,7 +282,7 @@ namespace Spacewalk
                 patchPivot.localRotation = smoothedLocalRot;
             }
 
-            if (patchHoldInteractable != null) patchHoldInteractable.isInteractable = isTaskActive && !done;
+            if (patchHoldInteractable != null) patchHoldInteractable.SetInteractable(isTaskActive && !done);
 
             if (clampInteractables != null)
             {
@@ -291,7 +291,7 @@ namespace Spacewalk
                     bool isCur = isTaskActive && !done && i == curClamp;
                     if (clampInteractables[i] != null)
                     {
-                        clampInteractables[i].isInteractable = isCur;
+                        clampInteractables[i].SetInteractable(isCur);
                     }
                     if (clampRenderers != null && i < clampRenderers.Length && clampRenderers[i] != null)
                     {

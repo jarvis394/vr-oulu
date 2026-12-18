@@ -123,9 +123,19 @@ namespace Spacewalk
             RefreshVisual(false);
         }
 
+        private bool dwellLayoutInitialized;
+
         public void SetDwellProgress(float progress)
         {
-            dwellProgress = interactable ? Mathf.Clamp01(progress) : 0f;
+            float clamped = interactable ? Mathf.Clamp01(progress) : 0f;
+            bool shouldEnable = interactable && clamped > 0.005f;
+            if (dwellLayoutInitialized &&
+                Mathf.Abs(clamped - dwellProgress) < 0.001f &&
+                (dwellFillImage == null || dwellFillImage.enabled == shouldEnable))
+            {
+                return;
+            }
+            dwellProgress = clamped;
             UpdateDwellFillVisual();
         }
 
@@ -198,27 +208,50 @@ namespace Spacewalk
         private void UpdateDwellFillVisual()
         {
             if (dwellFillImage == null) return;
-            var frt = dwellFillImage.rectTransform;
+            bool shouldEnable = interactable && dwellProgress > 0.005f;
             if (dwellFillImage.type == Image.Type.Filled)
             {
-                frt.anchorMin = Vector2.zero;
-                frt.anchorMax = Vector2.one;
-                frt.offsetMin = Vector2.zero;
-                frt.offsetMax = Vector2.zero;
-                dwellFillImage.fillAmount = dwellProgress;
+                if (!dwellLayoutInitialized)
+                {
+                    var frt = dwellFillImage.rectTransform;
+                    frt.anchorMin = Vector2.zero;
+                    frt.anchorMax = Vector2.one;
+                    frt.offsetMin = Vector2.zero;
+                    frt.offsetMax = Vector2.zero;
+                }
+                if (Mathf.Abs(dwellFillImage.fillAmount - dwellProgress) > 0.001f)
+                {
+                    dwellFillImage.fillAmount = dwellProgress;
+                }
             }
             else
             {
-                frt.anchorMin = Vector2.zero;
-                frt.anchorMax = new Vector2(dwellProgress, 1f);
-                frt.offsetMin = Vector2.zero;
-                frt.offsetMax = Vector2.zero;
+                var frt = dwellFillImage.rectTransform;
+                if (!dwellLayoutInitialized)
+                {
+                    frt.anchorMin = Vector2.zero;
+                    frt.offsetMin = Vector2.zero;
+                    frt.offsetMax = Vector2.zero;
+                }
+                Vector2 nextMax = new Vector2(dwellProgress, 1f);
+                if ((frt.anchorMax - nextMax).sqrMagnitude > 1e-6f)
+                {
+                    frt.anchorMax = nextMax;
+                }
             }
             // Bright Oculus Blue sweep on slate buttons; crisp translucent white sweep on already-blue selected buttons
-            dwellFillImage.color = selected
+            Color targetColor = selected
                 ? new Color(1f, 1f, 1f, 0.34f)
                 : new Color(0.106f, 0.455f, 0.894f, 0.78f);
-            dwellFillImage.enabled = interactable && dwellProgress > 0.005f;
+            if (dwellFillImage.color != targetColor)
+            {
+                dwellFillImage.color = targetColor;
+            }
+            if (dwellFillImage.enabled != shouldEnable)
+            {
+                dwellFillImage.enabled = shouldEnable;
+            }
+            dwellLayoutInitialized = true;
         }
     }
 }
