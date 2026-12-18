@@ -31,6 +31,7 @@ namespace Spacewalk
         private static Sprite cachedPanelSprite;
         private static Sprite cachedTileSprite;
         private static Sprite cachedPillSprite;
+        private static readonly Dictionary<long, Sprite> capsuleSpriteCache = new Dictionary<long, Sprite>();
         private static Sprite cachedCircleSprite;
         private static Sprite cachedRingSprite;
         private static Sprite cachedFillSprite;
@@ -103,6 +104,50 @@ namespace Spacewalk
             if (cachedPillSprite != null) return cachedPillSprite;
             cachedPillSprite = BuildRoundedRectSprite(24, 5f, 0f, Color.white, Color.white);
             return cachedPillSprite;
+        }
+
+        /// <summary>
+        /// Exact-aspect 2x supersampled capsule/pill sprite (non-sliced) so both the pill button background
+        /// and Image.Type.Filled horizontal dwell highlight share the exact same silhouette with zero corner overflow.
+        /// </summary>
+        public static Sprite GetCapsulePillSprite(int width = 248, int height = 72)
+        {
+            width = Mathf.Max(height, width);
+            height = Mathf.Max(16, height);
+            long key = ((long)width << 32) | (uint)height;
+            if (capsuleSpriteCache.TryGetValue(key, out Sprite cached) && cached != null) return cached;
+
+            int w = width * 2;
+            int h = height * 2;
+            var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+            tex.filterMode = FilterMode.Bilinear;
+            tex.wrapMode = TextureWrapMode.Clamp;
+
+            Color[] pixels = new Color[w * h];
+            float halfW = w * 0.5f;
+            float halfH = h * 0.5f;
+            float radius = halfH - 2f;
+            float straightHalf = Mathf.Max(0f, halfW - radius - 2f);
+
+            for (int y = 0; y < h; y++)
+            {
+                float dy = (y + 0.5f) - halfH;
+                float dy2 = dy * dy;
+                int rowOffset = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    float dx = Mathf.Max(0f, Mathf.Abs((x + 0.5f) - halfW) - straightHalf);
+                    float dist = Mathf.Sqrt(dx * dx + dy2) - radius;
+                    float alpha = Mathf.Clamp01(0.75f - dist);
+                    pixels[rowOffset + x] = alpha > 0.001f ? new Color(1f, 1f, 1f, alpha) : Color.clear;
+                }
+            }
+
+            tex.SetPixels(pixels);
+            tex.Apply(false, false);
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, w, h), new Vector2(0.5f, 0.5f), 200f);
+            capsuleSpriteCache[key] = sp;
+            return sp;
         }
 
         /// <summary>

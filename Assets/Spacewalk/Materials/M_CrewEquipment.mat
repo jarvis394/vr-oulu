@@ -28,7 +28,8 @@ Material:
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     m_Ints: []
-    m_Floats: []
+    m_Floats:
+    - _UniformGloss: 0
     m_Colors:
     - _CabinCenter: {r: 0, g: -80, b: 0, a: 0}
     - _CabinForward: {r: 0, g: -0.39073116, b: 0.92050487, a: 0}

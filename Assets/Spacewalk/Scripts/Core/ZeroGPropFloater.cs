@@ -22,6 +22,10 @@ namespace Spacewalk
         public float ventTurbulence = 0.012f;
         public float bounceRestitution = 0.85f;
 
+        [Header("Optional Initial Motion")]
+        public bool useInitialVelocity;
+        public Vector3 initialLocalVelocity;
+
         // The group is centered on the viewer. Keep the middle clear for the
         // launcher, info board and forward window, even after a flick.
         private const float ClearHeight = 0.66f;
@@ -53,14 +57,21 @@ namespace Spacewalk
             var rng = new System.Random(hash);
             noiseSeed = (float)(rng.NextDouble() * 1000.0);
 
-            Vector3 dir = new Vector3(
-                (float)(rng.NextDouble() * 2.0 - 1.0),
-                (float)(rng.NextDouble() * 2.0 - 1.0),
-                (float)(rng.NextDouble() * 2.0 - 1.0)).normalized;
-            if (dir.sqrMagnitude < 0.01f) dir = Vector3.up;
+            if (useInitialVelocity && initialLocalVelocity.sqrMagnitude > 1e-6f)
+            {
+                localVelocity = initialLocalVelocity;
+            }
+            else
+            {
+                Vector3 dir = new Vector3(
+                    (float)(rng.NextDouble() * 2.0 - 1.0),
+                    (float)(rng.NextDouble() * 2.0 - 1.0),
+                    (float)(rng.NextDouble() * 2.0 - 1.0)).normalized;
+                if (dir.sqrMagnitude < 0.01f) dir = Vector3.up;
 
-            float spd = Mathf.Lerp(minSpeed, maxSpeed, (float)rng.NextDouble());
-            localVelocity = dir * spd;
+                float spd = Mathf.Lerp(minSpeed, maxSpeed, (float)rng.NextDouble());
+                localVelocity = dir * spd;
+            }
 
             angularVelocity = new Vector3(
                 (float)(rng.NextDouble() * 2.0 - 1.0),

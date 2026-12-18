@@ -24,24 +24,65 @@ namespace Spacewalk
         public Material warnMat;
 
         private float ventJetTimer;
-        private bool lastHolderBleeding;
+        private Vector3 bleedBasePos;
+        private Quaternion bleedBaseRot = Quaternion.identity;
+        private Vector3 wheelBasePos;
+        private bool capturedBases;
+        private float smoothedLeverPull;
+        private int lastObservedTurns;
+        private float wheelTorqueKick;
 
         private void Awake()
         {
             taskKind = EVATaskKind.CoolantValve;
             displayTitle = "Coolant Valve Bleed";
             physicsTakeaway = "Balanced Forces: Venting gas in vacuum pushes back with equal and opposite force.";
+            CaptureBases();
+            EnsureComfortableLeverCollider();
+        }
+
+        private void CaptureBases()
+        {
+            if (capturedBases) return;
+            if (bleedLeverInteractable != null)
+            {
+                bleedBasePos = bleedLeverInteractable.transform.localPosition;
+                bleedBaseRot = bleedLeverInteractable.transform.localRotation;
+            }
+            if (valveWheelTransform != null)
+            {
+                wheelBasePos = valveWheelTransform.localPosition;
+            }
+            capturedBases = true;
+        }
+
+        private void EnsureComfortableLeverCollider()
+        {
+            if (bleedLeverInteractable == null) return;
+            var box = bleedLeverInteractable.GetComponent<BoxCollider>();
+            if (box != null)
+            {
+                Vector3 sz = box.size;
+                box.size = new Vector3(
+                    Mathf.Max(sz.x, 0.46f),
+                    Mathf.Max(sz.y, 0.24f),
+                    Mathf.Max(sz.z, 0.18f));
+            }
         }
 
         public override void ResetTask(ref SpacewalkStatePacket state)
         {
+            CaptureBases();
             IsCompleted = false;
             ventJetTimer = 0f;
+            smoothedLeverPull = 0f;
+            lastObservedTurns = 0;
+            wheelTorqueKick = 0f;
             state.taskStability = 0.65f; // 1 = safe pressure, 0 = overpressure danger
             state.taskStep = 0;
             state.taskSubProgress = 0;
             state.taskAuxA = 0.35f;      // line pressure (0..1, safe <= 0.62)
-            state.taskAuxB = 0f;
+            state.taskAuxB = 0f;         // synced Holder bleed-lever pull (0..1)
         }
 
         public override TaskStepResult SimulateAuthoritative(
@@ -56,7 +97,7 @@ namespace Spacewalk
             if (!isTaskActive || IsCompleted) return res;
 
             // Pressure naturally climbs unless Holder bleeds it
-            lastHolderBleeding = holderActive;
+            state.taskAuxB = Mathf.MoveTowards(state.taskAuxB, holderActive ? 1f : 0f, dt * (holderActive ? 3.8f : 3.1f));
             float pressure = state.taskAuxA;
             pressure += (holderActive ? -0.34f : 0.24f) * dt;
             pressure = Mathf.Clamp01(pressure);
@@ -98,26 +139,70 @@ namespace Spacewalk
 
         public override void ApplyVisuals(in SpacewalkStatePacket state, bool isTaskActive)
         {
+            CaptureBases();
+            float dt = Mathf.Min(0.05f, Time.deltaTime);
             bool done = (state.completedMask & (1 << (int)EVATaskKind.CoolantValve)) != 0;
             IsCompleted = done;
 
-            ventJetTimer = Mathf.Max(0f, ventJetTimer - Time.deltaTime);
+            ventJetTimer = Mathf.Max(0f, ventJetTimer - dt);
 
             if (bleedLeverInteractable != null) bleedLeverInteractable.isInteractable = isTaskActive && !done;
             if (valveWheelInteractable != null) valveWheelInteractable.isInteractable = isTaskActive && !done;
 
+            float pressure = isTaskActive ? Mathf.Clamp01(state.taskAuxA) : 0.2f;
+            float targetPull = (isTaskActive && !done) ? Mathf.Clamp01(state.taskAuxB) : 0f;
+            smoothedLeverPull = Mathf.Lerp(smoothedLeverPull, targetPull, 1f - Mathf.Exp(-dt * 14f));
+
+            // Physically animate the yellow Bleed lever as if gripped and pulled open by the Holder's hand
+            if (bleedLeverInteractable != null)
+            {
+                float t = Time.time;
+                float ventShudder = smoothedLeverPull * Mathf.Lerp(0.55f, 1.35f, pressure);
+                float overpressureRattle = (isTaskActive && !done && smoothedLeverPull < 0.2f && pressure > 0.55f)
+                    ? Mathf.InverseLerp(0.55f, 1f, pressure) : 0f;
+
+                float pullPitchDeg = -38f * smoothedLeverPull
+                                   + Mathf.Sin(t * 2.6f) * 2.8f * smoothedLeverPull
+                                   + Mathf.Sin(t * 29f) * 2.4f * ventShudder
+                                   + Mathf.Sin(t * 36f) * 3.8f * overpressureRattle;
+                float pullYawDeg   = -10f * smoothedLeverPull
+                                   + Mathf.Cos(t * 2.1f) * 2.0f * smoothedLeverPull;
+                float pullRollDeg  = -12f * smoothedLeverPull
+                                   + Mathf.Sin(t * 3.1f) * 2.4f * smoothedLeverPull
+                                   + Mathf.Cos(t * 33f) * 2.6f * overpressureRattle;
+
+                Vector3 pullOffset = new Vector3(
+                    Mathf.Sin(t * 2.4f) * 0.006f * smoothedLeverPull,
+                    -0.042f * smoothedLeverPull + Mathf.Sin(t * 31f) * 0.004f * (ventShudder + overpressureRattle),
+                    -0.036f * smoothedLeverPull);
+
+                bleedLeverInteractable.transform.localPosition = bleedBasePos + pullOffset;
+                bleedLeverInteractable.transform.localRotation = bleedBaseRot * Quaternion.Euler(pullPitchDeg, pullYawDeg, pullRollDeg);
+            }
+
             int turns = done ? RequiredTurns : (isTaskActive ? state.taskStep : 0);
+            if (isTaskActive && !done && turns != lastObservedTurns)
+            {
+                wheelTorqueKick = 1f;
+            }
+            lastObservedTurns = turns;
+            wheelTorqueKick = Mathf.MoveTowards(wheelTorqueKick, 0f, dt * 3.8f);
+
             if (valveWheelTransform != null)
             {
                 float targetRot = -turns * 45f;
-                Quaternion want = Quaternion.Euler(0f, 0f, targetRot);
-                valveWheelTransform.localRotation = Quaternion.Slerp(valveWheelTransform.localRotation, want, Time.deltaTime * 10f);
+                float kickWobble = Mathf.Sin(wheelTorqueKick * Mathf.PI) * 5.5f;
+                Quaternion want = Quaternion.Euler(kickWobble * 0.5f, -kickWobble * 0.35f, targetRot);
+                valveWheelTransform.localRotation = Quaternion.Slerp(valveWheelTransform.localRotation, want, 1f - Mathf.Exp(-dt * 11f));
+                valveWheelTransform.localPosition = wheelBasePos + new Vector3(0f, 0f, Mathf.Sin(wheelTorqueKick * Mathf.PI) * 0.018f);
             }
 
-            float pressure = isTaskActive ? state.taskAuxA : 0.2f;
             if (pressureNeedleTransform != null)
             {
-                float angle = Mathf.Lerp(65f, -65f, pressure);
+                float needleJitter = isTaskActive && !done
+                    ? (Mathf.Sin(Time.time * 24f) * (1.8f + 4.5f * pressure + 3.0f * smoothedLeverPull))
+                    : 0f;
+                float angle = Mathf.Lerp(65f, -65f, pressure) + needleJitter;
                 pressureNeedleTransform.localRotation = Quaternion.Euler(0f, 0f, angle);
             }
 
@@ -164,12 +249,12 @@ namespace Spacewalk
                 }
             }
 
-            // Gentle controlled vent mist from left bleed port when Holder is bleeding pressure
+            // Gentle controlled vent mist from left bleed port when Holder is pulling the yellow bleed lever
             if (bleedVentParticles != null)
             {
                 var bEmission = bleedVentParticles.emission;
-                bool bleedingNow = isTaskActive && !done && lastHolderBleeding;
-                bEmission.rateOverTime = bleedingNow ? 22f : 0f;
+                bool bleedingNow = isTaskActive && !done && smoothedLeverPull > 0.18f;
+                bEmission.rateOverTime = bleedingNow ? Mathf.Lerp(10f, 28f, smoothedLeverPull) : 0f;
                 if (bleedingNow && !bleedVentParticles.isPlaying) bleedVentParticles.Play();
             }
         }

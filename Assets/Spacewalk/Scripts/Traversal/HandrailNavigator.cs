@@ -46,7 +46,7 @@ namespace Spacewalk
             return anchors[Mathf.Clamp(index, 0, anchors.Length - 1)];
         }
 
-        public void SnapImmediate(int anchorIndex, EVARole role)
+        public void CancelTransition()
         {
             if (moveCoroutine != null)
             {
@@ -57,6 +57,11 @@ namespace Spacewalk
             IsTransitioning = false;
             ComfortTunnelAlpha = 0f;
             ScreenFadeAlpha = 0f;
+        }
+
+        public void SnapImmediate(int anchorIndex, EVARole role)
+        {
+            CancelTransition();
 
             var anchor = GetAnchor(anchorIndex);
             if (anchor == null || playerRigRoot == null) return;

@@ -29,6 +29,7 @@ public class CameraInteract : MonoBehaviour
     static CameraInteract instance;
     public static Interactive selected = null;
     static RaycastHit hit;
+    readonly RaycastHit[] castHits = new RaycastHit[16];
     InteractMode lastMode = InteractMode.Twist;
     public static float dwellTimer = 1.5f;
     public static float twistMultiplier = 6f;
@@ -54,21 +55,40 @@ public class CameraInteract : MonoBehaviour
     void Update()
     {
         Interactive hitInteractive = null;
-        if (Physics.Raycast(transform.position, transform.forward, out hit, maxInteractDistance, interactLayer))
+        float bestDist = float.MaxValue;
+        int directHits = Physics.RaycastNonAlloc(transform.position, transform.forward, castHits, maxInteractDistance, interactLayer, QueryTriggerInteraction.Collide);
+        for (int i = 0; i < directHits; i++)
         {
-            hitInteractive = hit.transform.GetComponent<Interactive>();
+            var col = castHits[i].collider;
+            if (col == null) continue;
+            var candidate = col.GetComponent<Interactive>();
+            if (candidate != null && candidate.gameObject.activeInHierarchy && castHits[i].distance < bestDist)
+            {
+                bestDist = castHits[i].distance;
+                hit = castHits[i];
+                hitInteractive = candidate;
+            }
         }
 
         // Forgiving SphereCast fallback for Twist targets (screws, bolts, valves, dials) so head-tilt wobble doesn't miss
-        if (hitInteractive == null && twistSafeCastRadius > 0.001f &&
-            Physics.SphereCast(transform.position, twistSafeCastRadius, transform.forward, out RaycastHit sphereHit, maxInteractDistance, interactLayer))
+        if (hitInteractive == null && twistSafeCastRadius > 0.001f)
         {
-            var candidate = sphereHit.transform.GetComponent<Interactive>();
-            if (candidate != null && (candidate.interactModeOverride == InteractMode.Twist ||
-                (candidate.interactModeOverride == InteractMode.None && defaultInteractionMode == InteractMode.Twist)))
+            bestDist = float.MaxValue;
+            int sphereHits = Physics.SphereCastNonAlloc(transform.position, twistSafeCastRadius, transform.forward, castHits, maxInteractDistance, interactLayer, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < sphereHits; i++)
             {
-                hit = sphereHit;
-                hitInteractive = candidate;
+                var col = castHits[i].collider;
+                if (col == null) continue;
+                var candidate = col.GetComponent<Interactive>();
+                if (candidate != null && candidate.gameObject.activeInHierarchy &&
+                    (candidate.interactModeOverride == InteractMode.Twist ||
+                     (candidate.interactModeOverride == InteractMode.None && defaultInteractionMode == InteractMode.Twist)) &&
+                    castHits[i].distance < bestDist)
+                {
+                    bestDist = castHits[i].distance;
+                    hit = castHits[i];
+                    hitInteractive = candidate;
+                }
             }
         }
 

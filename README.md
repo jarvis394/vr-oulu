@@ -17,6 +17,12 @@
 - **Mobile VR (Google Cardboard)** — Gaze-and-head-tilt controls, handrail traversal, diegetic visor/wrist HUD, and QR code calibration.
 - **Bilingual UI** — English (`EN`) and Finnish (`FI`) localization.
 
+## Android display calibration
+
+Before putting the phone in the viewer, use [Emilia Pyyny-Polat’s DPI calibration tool](https://github.com/epyyny/Cardboard-Calibration-Tool) on both startup screens. Follow the card diagram and use the plus and minus buttons to align the red line with the card edge. Tap **DONE** after each axis. Spacewalk then starts in VR. The QR scanner configures the Cardboard viewer separately.
+
+Android builds require Landscape Right and OpenGLES3 only. Keep `Ruler_Scene_xdpi`, `Ruler_Scene_ydpi`, and `SpacewalkEVA` at build indices 0, 1, and 2. Open `SpacewalkEVA` directly for desktop preview.
+
 ## Screenshots
 
 | Cupola Lobby | Multiplayer Role Selection |

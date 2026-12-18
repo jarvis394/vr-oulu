@@ -73,21 +73,38 @@ namespace Spacewalk
         private int lastDebrisWave;
         private int lastWarnSec = -1;
         private int lastSessionSeed = -1;
+        private int lastActiveTaskIndex = -1;
+        private int lastBriefedSessionSeed = -1;
+        private int lastBriefedTaskIndex = -1;
         private EVAPhase lastEffectsPhase = EVAPhase.Launcher;
+
+        [Header("Scene Transition")]
+        public float entryFadeInDuration = 5.0f;
+
+        private static float? pendingEntryFadeInDuration;
+
+        public static void RequestEntryFadeIn(float durationSeconds)
+        {
+            pendingEntryFadeInDuration = Mathf.Max(0f, durationSeconds);
+        }
 
         private float netSendTimer;
         private float damageFlashAlpha;
-        private float lobbyFadeAlpha;
+        private float lobbyFadeAlpha = 1f;
         private float roomTwoPlayersTimer;
         private string activePlacardText = "";
         private float placardDisplayTimer;
         private Coroutine transitionCoroutine;
         private Coroutine autoTeleportCoroutine;
+        private bool isReturningToCupolaFromMission;
+        private bool isLaunchingFromCupola;
 
         // Open-space scenic vantage point above the ISS (zero objects within 10m in front of the VR Lobby)
         private static readonly Vector3 LobbyVantagePos = new Vector3(0f, 16.5f, -12.0f);
         private static readonly Quaternion LobbyVantageRot = Quaternion.Euler(4f, 0f, 0f);
         private const float AutoTeleportDelaySeconds = 2.5f;
+        private const float MissionWinReturnDelaySeconds = 1.5f;
+        private const float MissionLoseReturnDelaySeconds = 0.45f;
 
         public EVAGameMode SelectedMode => selectedMode;
         public EVARole LocalRole => localRole;
@@ -135,6 +152,7 @@ namespace Spacewalk
 
         private void Awake()
         {
+            EVAInteractable.ActiveLocalRole = localRole;
             if (lanNetwork != null)
             {
                 lanNetwork.OnStateReceived += HandleRemoteState;
@@ -169,6 +187,21 @@ namespace Spacewalk
 
             ResetToLauncher();
             lanNetwork?.StartDiscovery();
+
+            float initialFadeDur = pendingEntryFadeInDuration ?? entryFadeInDuration;
+            pendingEntryFadeInDuration = null;
+            if (initialFadeDur > 0.01f)
+            {
+                lobbyFadeAlpha = 1f;
+                visorHUD?.UpdateLobbyReticleAndFade(false, 0f, 1f);
+                if (transitionCoroutine != null) StopCoroutine(transitionCoroutine);
+                transitionCoroutine = StartCoroutine(EntryFadeInRoutine(initialFadeDur));
+            }
+            else
+            {
+                lobbyFadeAlpha = 0f;
+                visorHUD?.UpdateLobbyReticleAndFade(false, 0f, 0f);
+            }
         }
 
         private void OnDestroy()
@@ -294,6 +327,13 @@ namespace Spacewalk
 
         public void BeginLaunchSequence(bool enterCardboardVr)
         {
+            bool launchingMission = selectedMode != EVAGameMode.FreelookTour;
+            isLaunchingFromCupola = launchingMission;
+            audioDirector?.StopTaskRadioBriefing();
+            if (launchingMission)
+            {
+                audioDirector?.SetCupolaMusicActive(false);
+            }
             if (transitionCoroutine != null) StopCoroutine(transitionCoroutine);
             transitionCoroutine = StartCoroutine(FadeTransitionRoutine(() => StartPlayNow(enterCardboardVr)));
         }
@@ -309,16 +349,23 @@ namespace Spacewalk
             }));
         }
 
-        private IEnumerator FadeTransitionRoutine(System.Action onMidpoint)
+        private IEnumerator FadeTransitionRoutine(System.Action onMidpoint, float delayBeforeFade = 0f)
         {
             const float fadeDur = 0.40f;
             const float holdBlackDur = 0.20f;
+            if (delayBeforeFade > 0f)
+            {
+                yield return new WaitForSeconds(delayBeforeFade);
+            }
+
+            float startAlpha = lobbyFadeAlpha;
             float t = 0f;
             while (t < fadeDur)
             {
                 t += Time.deltaTime;
                 float u = Mathf.Clamp01(t / fadeDur);
-                lobbyFadeAlpha = u * u * (3f - 2f * u);
+                float ease = u * u * (3f - 2f * u);
+                lobbyFadeAlpha = Mathf.Lerp(startAlpha, 1f, ease);
                 yield return null;
             }
             lobbyFadeAlpha = 1f;
@@ -342,9 +389,71 @@ namespace Spacewalk
             transitionCoroutine = null;
         }
 
+        private IEnumerator EntryFadeInRoutine(float durationSeconds)
+        {
+            // Keep screen opaque black for 2 frames while scene meshes and 8K textures upload.
+            lobbyFadeAlpha = 1f;
+            yield return null;
+            yield return null;
+
+            float dur = Mathf.Max(0.01f, durationSeconds);
+            float t = 0f;
+            while (t < dur)
+            {
+                t += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+                float u = Mathf.Clamp01(t / dur);
+                float ease = u * u * (3f - 2f * u);
+                lobbyFadeAlpha = 1f - ease;
+                yield return null;
+            }
+            lobbyFadeAlpha = 0f;
+            transitionCoroutine = null;
+        }
+
+        private void BeginMissionEndTransition(bool won)
+        {
+            CancelAutoTeleport();
+            audioDirector?.StopTaskRadioBriefing();
+            lastBriefedTaskIndex = -1;
+            isReturningToCupolaFromMission = true;
+            SpacewalkStatePacket reportState = state;
+            if (!won)
+            {
+                audioDirector?.PlayMissionLose();
+            }
+
+            if (transitionCoroutine != null) StopCoroutine(transitionCoroutine);
+            float delay = won ? MissionWinReturnDelaySeconds : MissionLoseReturnDelaySeconds;
+            transitionCoroutine = StartCoroutine(FadeTransitionRoutine(() =>
+            {
+                isReturningToCupolaFromMission = false;
+                navigator?.CancelTransition();
+                if (won)
+                {
+                    audioDirector?.PlayMissionWin();
+                }
+                visorHUD?.SetHudVisible(false);
+                SetSpacesuitVisible(false);
+                if (spacecraftLobbyRoot != null) spacecraftLobbyRoot.SetActive(true);
+                if (freeRoamCardsRoot != null) freeRoamCardsRoot.SetActive(false);
+                audioDirector?.SetCupolaMusicActive(true);
+                PlacePlayerAtLobbyVantage();
+                headController?.SetFacing(0f, 0f);
+                infoBoardUI?.RecordMissionOutcome(in reportState, won);
+                infoBoardUI?.ShowBoard();
+                launcherUI?.ShowMissionReport(reportState, evaTasks);
+            }, delay));
+        }
+
         private void ResetToLauncher()
         {
             CancelAutoTeleport();
+            audioDirector?.StopTaskRadioBriefing();
+            lastBriefedSessionSeed = -1;
+            lastBriefedTaskIndex = -1;
+            isReturningToCupolaFromMission = false;
+            isLaunchingFromCupola = false;
+            navigator?.CancelTransition();
             state = CreateFreshState(EVAPhase.Launcher);
             lastEffectsPhase = EVAPhase.Launcher;
             remotePeers.Clear();
@@ -362,6 +471,7 @@ namespace Spacewalk
             headController?.SetFacing(0f, 0f);
             SetSpacesuitVisible(false);
             audioDirector?.SetBreathingActive(false, 1f);
+            audioDirector?.SetCupolaMusicActive(true);
 
             visorHUD?.SetHudVisible(false);
             if (spacecraftLobbyRoot != null) spacecraftLobbyRoot.SetActive(true);
@@ -434,7 +544,10 @@ namespace Spacewalk
         private void StartPlayNow(bool enterVr)
         {
             CancelAutoTeleport();
+            isReturningToCupolaFromMission = false;
+            isLaunchingFromCupola = false;
             bool freelook = selectedMode == EVAGameMode.FreelookTour;
+            audioDirector?.SetCupolaMusicActive(freelook);
             if (!freelook) SetOrbitalTimeScale(1f);
 
             // Ensure both players have complementary roles if they picked the same one in MP
@@ -621,6 +734,7 @@ namespace Spacewalk
 
         private void Update()
         {
+            EVAInteractable.ActiveLocalRole = localRole;
             float dt = Mathf.Min(0.05f, Time.deltaTime);
 
             // Slowly rotate Earth, cloud shell, and orbital sunlight (scaled by lobby 1x/4x/16x & +12h skip)
@@ -690,6 +804,9 @@ namespace Spacewalk
                     state.hostYaw = localPose.yaw;
                     state.hostPitch = localPose.pitch;
                     state.hostRoll = localPose.roll;
+                    state.hostIsHolding = localPose.isHolding;
+                    state.hostIsAimingTool = localPose.isAimingTool;
+                    state.hostIsCovered = localPose.isCovered;
                     state.hostName = SpacewalkDeviceIdentity.DeviceName;
                     state.hostColorHex = SpacewalkDeviceIdentity.DeviceColorHex;
                     state.connectedPlayers = ConnectedPlayerCount;
@@ -774,18 +891,20 @@ namespace Spacewalk
 
                 HandrailAnchor aiAnchor = navigator != null ? navigator.GetAnchor(aiTargetAnchorIdx) : null;
                 Vector3 aiEye = aiAnchor != null ? aiAnchor.GetEyePosition(aiRole) : Vector3.zero;
+                Quaternion aiBaseRot = aiAnchor != null ? aiAnchor.GetBaseFacingRotation(aiRole) : Quaternion.identity;
                 Vector3 aiShield = aiAnchor != null ? aiAnchor.GetShieldPosition(aiRole) : Vector3.down;
                 bool debrisImminent = state.missionTime > state.debrisNextTime - 1.6f;
                 EVATaskBase aiTask = aiTargetAnchorIdx == taskAnchorIdx ? activeTask : null;
 
                 PlayerPosePacket aiPose = aiCrewmate.EvaluateAI(
-                    aiRole, dt, state.missionTime, aiTargetAnchorIdx, aiTask, aiEye, aiShield, debrisImminent, in state);
+                    aiRole, dt, state.missionTime, aiTargetAnchorIdx, aiTask, aiEye, aiBaseRot, aiShield, debrisImminent, in state);
 
                 state.aiAnchorIndex = aiPose.anchorIndex;
                 state.aiYaw = aiPose.yaw;
                 state.aiPitch = aiPose.pitch;
                 state.aiRoll = aiPose.roll;
                 state.aiIsHolding = aiPose.isHolding;
+                state.aiIsAimingTool = aiPose.isAimingTool;
                 state.aiIsCovered = aiPose.isCovered;
 
                 if (aiRole == EVARole.Holder) { hasHolder = true; holderPose = aiPose; holderKey = "ai"; }
@@ -851,6 +970,7 @@ namespace Spacewalk
                     {
                         state.phase = (int)EVAPhase.Win;
                         state.endReason = "secured";
+                        state.debrisWarning = 0;
                         state.score += Mathf.RoundToInt(state.o2Seconds * 2f + state.suitIntegrity * 5f);
                         return;
                     }
@@ -890,11 +1010,13 @@ namespace Spacewalk
             {
                 state.phase = (int)EVAPhase.Lose;
                 state.endReason = "suit";
+                state.debrisWarning = 0;
             }
             else if (state.o2Seconds <= 0f)
             {
                 state.phase = (int)EVAPhase.Lose;
                 state.endReason = "o2";
+                state.debrisWarning = 0;
             }
         }
 
@@ -918,6 +1040,18 @@ namespace Spacewalk
             UpdatePartnerAvatar(holderAvatar, EVARole.Holder, phase);
             UpdatePartnerAvatar(wrenchAvatar, EVARole.Wrench, phase);
 
+            if (rigAnimator != null)
+            {
+                bool localHold = playing && localPose.isHolding == 1;
+                bool localAim = playing && localPose.isAimingTool == 1;
+                bool localCover = playing && localPose.isCovered == 1;
+                EVAInteractable curInteract = gazeInteractor != null ? gazeInteractor.CurrentTarget : null;
+                bool hasTgt = curInteract != null && (localHold || localAim);
+                Vector3 tgtWorld = hasTgt ? curInteract.transform.position : Vector3.zero;
+                bool twoHanded = ActiveTask != null && ActiveTask.taskKind == EVATaskKind.ThermalPatch;
+                rigAnimator.SetInteractionState(localHold, localAim, localCover, twoHanded, hasTgt, tgtWorld);
+            }
+
             if (placardDisplayTimer > 0f)
             {
                 placardDisplayTimer -= dt;
@@ -929,7 +1063,8 @@ namespace Spacewalk
         private void UpdatePartnerAvatar(AstronautAvatar avatar, EVARole role, EVAPhase phase)
         {
             if (avatar == null) return;
-            if (localRole == role || phase == EVAPhase.Launcher || phase == EVAPhase.Countdown)
+            bool inCupolaOutcome = (phase == EVAPhase.Win || phase == EVAPhase.Lose) && !isReturningToCupolaFromMission;
+            if (localRole == role || phase == EVAPhase.Launcher || phase == EVAPhase.Countdown || inCupolaOutcome)
             {
                 avatar.Hide();
                 return;
@@ -938,6 +1073,9 @@ namespace Spacewalk
             bool found = false;
             int anchorIdx = 0;
             float yaw = 0f, pitch = 0f, roll = 0f;
+            bool partnerHolding = false;
+            bool partnerAimingTool = false;
+            bool partnerCovered = false;
 
             if (!IsAuthoritative && (EVARole)state.hostRole == role)
             {
@@ -946,6 +1084,9 @@ namespace Spacewalk
                 yaw = state.hostYaw;
                 pitch = state.hostPitch;
                 roll = state.hostRoll;
+                partnerHolding = state.hostIsHolding == 1;
+                partnerAimingTool = state.hostIsAimingTool == 1;
+                partnerCovered = state.hostIsCovered == 1;
             }
 
             if (!found)
@@ -959,18 +1100,24 @@ namespace Spacewalk
                         yaw = kv.Value.yaw;
                         pitch = kv.Value.pitch;
                         roll = kv.Value.roll;
+                        partnerHolding = kv.Value.isHolding == 1;
+                        partnerAimingTool = kv.Value.isAimingTool == 1;
+                        partnerCovered = kv.Value.isCovered == 1;
                         break;
                     }
                 }
             }
 
-            if (!found && (EVARole)state.aiRole == role && phase == EVAPhase.Playing)
+            if (!found && (EVARole)state.aiRole == role && (phase == EVAPhase.Playing || isReturningToCupolaFromMission))
             {
                 found = true;
                 anchorIdx = state.aiAnchorIndex;
                 yaw = state.aiYaw;
                 pitch = state.aiPitch;
                 roll = state.aiRoll;
+                partnerHolding = state.aiIsHolding == 1;
+                partnerAimingTool = state.aiIsAimingTool == 1;
+                partnerCovered = state.aiIsCovered == 1;
             }
 
             if (found && navigator != null)
@@ -978,7 +1125,27 @@ namespace Spacewalk
                 HandrailAnchor anc = navigator.GetAnchor(anchorIdx);
                 if (anc != null)
                 {
-                    avatar.SetPose(anc.GetEyePosition(role), anc.GetBaseFacingRotation(role), yaw, pitch, roll, phase == EVAPhase.Playing);
+                    bool activePlay = phase == EVAPhase.Playing || isReturningToCupolaFromMission;
+                    avatar.SetPose(anc.GetEyePosition(role), anc.GetBaseFacingRotation(role), yaw, pitch, roll, activePlay);
+
+                    EVATaskBase activeTask = ActiveTask;
+                    bool atActiveTask = phase == EVAPhase.Playing && activeTask != null && anchorIdx == activeTask.anchorIndex;
+                    bool hasTarget = atActiveTask && (partnerHolding || partnerAimingTool);
+                    Vector3 targetWorld = Vector3.zero;
+                    if (hasTarget)
+                    {
+                        targetWorld = role == EVARole.Holder
+                            ? activeTask.GetHolderTargetWorldPosition()
+                            : activeTask.GetToolTargetWorldPosition();
+                    }
+                    bool twoHandedHold = atActiveTask && activeTask.taskKind == EVATaskKind.ThermalPatch;
+                    avatar.SetInteractionState(
+                        atActiveTask && partnerHolding,
+                        atActiveTask && partnerAimingTool,
+                        activePlay && partnerCovered,
+                        twoHandedHold,
+                        hasTarget,
+                        targetWorld);
                     return;
                 }
             }
@@ -986,11 +1153,44 @@ namespace Spacewalk
             avatar.Hide();
         }
 
+        private float ComputeTaskProgressRatio(EVATaskKind kind, bool justCompleted)
+        {
+            if (justCompleted) return 1f;
+            switch (kind)
+            {
+                case EVATaskKind.ThermalPatch:
+                    return Mathf.Clamp01(state.taskSubProgress / (float)ThermalPatchTask.ClicksPerClamp);
+                case EVATaskKind.SolarPanel:
+                    return Mathf.Clamp01(state.taskStability);
+                case EVATaskKind.CommsDish:
+                    int dialPos = localRole == EVARole.Holder ? state.taskStep : state.taskSubProgress;
+                    return Mathf.Clamp01((dialPos - CommsDishTask.MinPos) / (float)Mathf.Max(1, CommsDishTask.MaxPos - CommsDishTask.MinPos));
+                case EVATaskKind.CoolantValve:
+                    return Mathf.Clamp01(state.taskStep / (float)CoolantValveTask.RequiredTurns);
+                default:
+                    return 0f;
+            }
+        }
+
         private void ProcessEffects()
         {
             if (state.sessionSeed != lastSessionSeed)
             {
                 lastSessionSeed = state.sessionSeed;
+                lastActiveTaskIndex = state.activeTaskIndex;
+
+            // Play Mission Control radio briefing right when the player arrives at each new EVA task
+            if ((EVAPhase)state.phase == EVAPhase.Playing && ActiveTask != null)
+            {
+                bool needsBriefing = state.sessionSeed != lastBriefedSessionSeed || state.activeTaskIndex != lastBriefedTaskIndex;
+                bool atTaskStation = navigator == null || (navigator.CurrentAnchorIndex == ActiveTask.anchorIndex && !navigator.IsTransitioning);
+                if (needsBriefing && atTaskStation && lobbyFadeAlpha < 0.25f)
+                {
+                    lastBriefedSessionSeed = state.sessionSeed;
+                    lastBriefedTaskIndex = state.activeTaskIndex;
+                    audioDirector?.PlayTaskRadioBriefing(ActiveTask.taskKind, 0.25f);
+                }
+            }
                 lastClickSeq = state.clickSeq;
                 lastStepSeq = state.stepCompleteSeq;
                 lastTaskSeq = state.taskCompleteSeq;
@@ -999,34 +1199,75 @@ namespace Spacewalk
                 lastWarnSec = -1;
             }
 
-            if (state.clickSeq > lastClickSeq)
-            {
-                audioDirector?.PlayWrenchClick();
-                lastClickSeq = state.clickSeq;
-            }
+            bool clickFired = state.clickSeq > lastClickSeq;
+            bool stepFired = state.stepCompleteSeq > lastStepSeq;
+            bool taskCompletedFired = state.taskCompleteSeq > lastTaskSeq;
 
-            if (state.stepCompleteSeq > lastStepSeq)
+            if (clickFired || stepFired || taskCompletedFired)
             {
-                audioDirector?.PlayStepLock();
-                lastStepSeq = state.stepCompleteSeq;
-            }
+                int eventTaskIndex = taskCompletedFired && lastActiveTaskIndex >= 0
+                    ? lastActiveTaskIndex
+                    : state.activeTaskIndex;
+                EVATaskBase eventTask = (evaTasks != null && eventTaskIndex >= 0 && eventTaskIndex < evaTasks.Length)
+                    ? evaTasks[eventTaskIndex]
+                    : ActiveTask;
+                EVATaskKind eventTaskKind = eventTask != null ? eventTask.taskKind : EVATaskKind.ThermalPatch;
 
-            if (state.taskCompleteSeq > lastTaskSeq)
-            {
-                audioDirector?.PlayTaskComplete();
-                lastTaskSeq = state.taskCompleteSeq;
-
-                if ((EVAPhase)state.phase == EVAPhase.Playing && ActiveTask != null)
+                if (clickFired)
                 {
-                    var nextAnc = navigator != null ? navigator.GetAnchor(ActiveTask.anchorIndex) : null;
-                    string dest = nextAnc != null ? nextAnc.stationName : "next station";
-                    visorHUD?.ShowToast(SpacewalkLocalization.T($"Task complete! Moving to {dest}", $"Tehtävä valmis! Siirrytään: {SpacewalkLocalization.TranslateRuntimeText(dest)}"));
-                    CancelAutoTeleport();
-                    autoTeleportCoroutine = StartCoroutine(AutoTeleportAfterTaskRoutine(ActiveTask.anchorIndex, AutoTeleportDelaySeconds));
+                    lastClickSeq = state.clickSeq;
+                    bool stepClipCarriesMechanicalSnap = stepFired && !taskCompletedFired &&
+                        (eventTaskKind == EVATaskKind.ThermalPatch || eventTaskKind == EVATaskKind.SolarPanel);
+
+                    if (!stepClipCarriesMechanicalSnap)
+                    {
+                        float progress01 = ComputeTaskProgressRatio(eventTaskKind, taskCompletedFired);
+                        audioDirector?.PlayTaskProgress(eventTaskKind, progress01, taskCompletedFired ? 0.78f : 1f);
+                    }
                 }
-                else
+
+                if (stepFired)
                 {
-                    visorHUD?.ShowToast(SpacewalkLocalization.T("All tasks complete!", "Kaikki tehtävät suoritettu!"));
+                    lastStepSeq = state.stepCompleteSeq;
+                    if (!taskCompletedFired)
+                    {
+                        audioDirector?.PlayTaskStepLock(eventTaskKind);
+                    }
+                }
+
+                if (taskCompletedFired)
+                {
+                    lastTaskSeq = state.taskCompleteSeq;
+                    audioDirector?.StopTaskRadioBriefing();
+                    audioDirector?.PlayTaskComplete(clickFired ? 0.08f : 0f);
+
+                    if ((EVAPhase)state.phase == EVAPhase.Playing && ActiveTask != null)
+                    {
+                        var nextAnc = navigator != null ? navigator.GetAnchor(ActiveTask.anchorIndex) : null;
+                        string dest = nextAnc != null ? nextAnc.stationName : "next station";
+                        visorHUD?.ShowToast(SpacewalkLocalization.T($"Task complete! Moving to {dest}", $"Tehtävä valmis! Siirrytään: {SpacewalkLocalization.TranslateRuntimeText(dest)}"));
+                        CancelAutoTeleport();
+                        autoTeleportCoroutine = StartCoroutine(AutoTeleportAfterTaskRoutine(ActiveTask.anchorIndex, AutoTeleportDelaySeconds));
+                    }
+                    else
+                    {
+                        visorHUD?.ShowToast(SpacewalkLocalization.T("All tasks complete!", "Kaikki tehtävät suoritettu!"));
+                    }
+                }
+            }
+
+            lastActiveTaskIndex = state.activeTaskIndex;
+
+            // Play Mission Control radio briefing right when the player arrives at each new EVA task
+            if ((EVAPhase)state.phase == EVAPhase.Playing && ActiveTask != null)
+            {
+                bool needsBriefing = state.sessionSeed != lastBriefedSessionSeed || state.activeTaskIndex != lastBriefedTaskIndex;
+                bool atTaskStation = navigator == null || (navigator.CurrentAnchorIndex == ActiveTask.anchorIndex && !navigator.IsTransitioning);
+                if (needsBriefing && atTaskStation && lobbyFadeAlpha < 0.25f)
+                {
+                    lastBriefedSessionSeed = state.sessionSeed;
+                    lastBriefedTaskIndex = state.activeTaskIndex;
+                    audioDirector?.PlayTaskRadioBriefing(ActiveTask.taskKind, 0.25f);
                 }
             }
 
@@ -1070,7 +1311,7 @@ namespace Spacewalk
                 if (warnSec != lastWarnSec)
                 {
                     lastWarnSec = warnSec;
-                    audioDirector?.PlayWarningBeep();
+                    audioDirector?.PlayWarningBeep(warnSec);
                 }
             }
             else
@@ -1082,31 +1323,11 @@ namespace Spacewalk
             {
                 if (phase == EVAPhase.Win)
                 {
-                    CancelAutoTeleport();
-                    audioDirector?.PlayMissionWin();
-                    visorHUD?.SetHudVisible(false);
-                    SetSpacesuitVisible(false);
-                    if (spacecraftLobbyRoot != null) spacecraftLobbyRoot.SetActive(true);
-                    if (freeRoamCardsRoot != null) freeRoamCardsRoot.SetActive(false);
-                    PlacePlayerAtLobbyVantage();
-                    headController?.SetFacing(0f, 0f);
-                    infoBoardUI?.RecordMissionOutcome(in state, true);
-                    infoBoardUI?.ShowBoard();
-                    launcherUI?.ShowMissionReport(state, evaTasks);
+                    BeginMissionEndTransition(true);
                 }
                 else if (phase == EVAPhase.Lose)
                 {
-                    CancelAutoTeleport();
-                    audioDirector?.PlayMissionLose();
-                    visorHUD?.SetHudVisible(false);
-                    SetSpacesuitVisible(false);
-                    if (spacecraftLobbyRoot != null) spacecraftLobbyRoot.SetActive(true);
-                    if (freeRoamCardsRoot != null) freeRoamCardsRoot.SetActive(false);
-                    PlacePlayerAtLobbyVantage();
-                    headController?.SetFacing(0f, 0f);
-                    infoBoardUI?.RecordMissionOutcome(in state, false);
-                    infoBoardUI?.ShowBoard();
-                    launcherUI?.ShowMissionReport(state, evaTasks);
+                    BeginMissionEndTransition(false);
                 }
                 lastEffectsPhase = phase;
             }
@@ -1115,8 +1336,11 @@ namespace Spacewalk
         private void UpdateUiAndAudio(float dt)
         {
             EVAPhase phase = (EVAPhase)state.phase;
-            bool inSpace = phase == EVAPhase.Playing || phase == EVAPhase.Freelook;
+            bool inSpace = phase == EVAPhase.Playing || phase == EVAPhase.Freelook || isReturningToCupolaFromMission;
+            bool inCupola = !inSpace && !isLaunchingFromCupola && (spacecraftLobbyRoot == null || spacecraftLobbyRoot.activeInHierarchy);
+            bool playSpaceMusic = inCupola || phase == EVAPhase.Freelook;
             audioDirector?.SetBreathingActive(inSpace, state.o2Seconds / SpacewalkConstants.DefaultO2Seconds);
+            audioDirector?.SetCupolaMusicActive(playSpaceMusic);
 
             float combinedFade = Mathf.Max(lobbyFadeAlpha, navigator != null ? navigator.ScreenFadeAlpha : 0f);
             bool hoveringBtn = gazeInteractor != null && gazeInteractor.IsHoveringVRButton;
@@ -1234,6 +1458,12 @@ namespace Spacewalk
             }
             else if (!IsAuthoritative && prevPhase != EVAPhase.Launcher && nextPhase == EVAPhase.Launcher)
             {
+                if (transitionCoroutine != null)
+                {
+                    StopCoroutine(transitionCoroutine);
+                    transitionCoroutine = null;
+                }
+                lobbyFadeAlpha = 0f;
                 ResetToLauncher();
             }
         }

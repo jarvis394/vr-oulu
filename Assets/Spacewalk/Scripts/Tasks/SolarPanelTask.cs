@@ -56,6 +56,10 @@ namespace Spacewalk
             public float smoothedDeploy;
             public float deployVelocity;
             public float smoothedCrankDeg;
+            public Vector3 crankInitLocalPos;
+            public bool crankPosCaptured;
+            public int lastTurns;
+            public float crankPressKick;
         }
 
         private WingRigState portRig;
@@ -139,9 +143,13 @@ namespace Spacewalk
             portRig.smoothedDeploy = 0f;
             portRig.deployVelocity = 0f;
             portRig.smoothedCrankDeg = 0f;
+            portRig.lastTurns = 0;
+            portRig.crankPressKick = 0f;
             stbdRig.smoothedDeploy = 0f;
             stbdRig.deployVelocity = 0f;
             stbdRig.smoothedCrankDeg = 0f;
+            stbdRig.lastTurns = 0;
+            stbdRig.crankPressKick = 0f;
 
             state.taskStability = 0f;    // combined 0..1 progress of both wings
             state.taskStep = 0;          // Port wing turns (Holder)
@@ -295,9 +303,23 @@ namespace Spacewalk
 
             if (crankPivot != null)
             {
+                if (!rig.crankPosCaptured)
+                {
+                    rig.crankInitLocalPos = crankPivot.localPosition;
+                    rig.crankPosCaptured = true;
+                }
+                if (isTaskActive && !wingDone && turns != rig.lastTurns)
+                {
+                    rig.crankPressKick = 1f;
+                }
+                rig.lastTurns = turns;
+                rig.crankPressKick = Mathf.MoveTowards(rig.crankPressKick, 0f, dt * 4.2f);
+
                 float targetCrankDeg = -turns * 90f;
                 rig.smoothedCrankDeg = Mathf.Lerp(rig.smoothedCrankDeg, targetCrankDeg, 1f - Mathf.Exp(-dt * 12f));
-                crankPivot.localRotation = Quaternion.Euler(0f, 0f, rig.smoothedCrankDeg);
+                float pressEnv = Mathf.Sin(rig.crankPressKick * Mathf.PI);
+                crankPivot.localRotation = Quaternion.Euler(pressEnv * 4.5f, -pressEnv * 3.5f, rig.smoothedCrankDeg);
+                crankPivot.localPosition = rig.crankInitLocalPos + new Vector3(0f, 0f, pressEnv * 0.022f);
             }
 
             if (crankInteractable != null)

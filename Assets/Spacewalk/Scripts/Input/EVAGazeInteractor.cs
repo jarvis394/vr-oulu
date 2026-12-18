@@ -28,12 +28,15 @@ namespace Spacewalk
         private bool twistArmed = true;
         private float twistGraceTimer;
         private const float TwistGraceDuration = 0.28f;
+        private float holdGraceTimer;
+        private const float HoldGraceDuration = 0.14f;
         private CameraInteract cardboardCameraInteract;
         private bool searchedCardboardOnce;
         private Interactive lastCardboardSelected;
         private VRGazeButton lastCardboardSelectedBtn;
 
         private readonly RaycastHit[] uiHitBuffer = new RaycastHit[16];
+        private readonly RaycastHit[] worldHitBuffer = new RaycastHit[16];
 
         public bool UsingCardboardInteractor => cardboardCameraInteract != null && cardboardCameraInteract.isActiveAndEnabled;
         public float DwellStartDelay => dwellStartDelay;
@@ -76,11 +79,11 @@ namespace Spacewalk
 
         public bool IsHoldingHandle =>
             currentButton == null &&
-            currentTarget != null && currentTarget.isInteractable && currentTarget.interactKind == EVAInteractKind.HoldHandle;
+            currentTarget != null && currentTarget.IsSelectableForLocalPlayer && currentTarget.interactKind == EVAInteractKind.HoldHandle;
 
         public bool IsAimingTool =>
             currentButton == null &&
-            currentTarget != null && currentTarget.isInteractable && currentTarget.interactKind == EVAInteractKind.TwistTool;
+            currentTarget != null && currentTarget.IsSelectableForLocalPlayer && currentTarget.interactKind == EVAInteractKind.TwistTool;
 
         public bool IsCoveredByShield
         {
@@ -143,7 +146,7 @@ namespace Spacewalk
         /// </summary>
         public void TriggerCardboardTwist(EVAInteractable target)
         {
-            if (target == null || !target.isInteractable || headController == null) return;
+            if (target == null || !target.IsSelectableForLocalPlayer || headController == null) return;
             int dir = headController.HeadRollDeg >= 0f ? 1 : -1;
             TwistSequence++;
             LastTwistDirection = dir;
@@ -158,7 +161,7 @@ namespace Spacewalk
         /// </summary>
         public void TriggerCardboardDwell(EVAInteractable target)
         {
-            if (target == null || !target.isInteractable) return;
+            if (target == null || !target.IsSelectableForLocalPlayer) return;
             if (currentTarget == target)
             {
                 dwellFiredForCurrent = true;
@@ -265,31 +268,64 @@ namespace Spacewalk
 
             Ray ray = headController.GazeRay;
             EVAInteractable next = null;
+            float bestDist = float.MaxValue;
 
-            // SphereCast gives comfortable forgiveness on Cardboard VR for thin handrails & bolts
-            if (Physics.SphereCast(ray, 0.09f, out RaycastHit hit, maxRayDistance, interactMask, QueryTriggerInteraction.Collide))
+            // Direct raycast first so aiming directly at a screw/clamp/dial always selects it cleanly
+            int directCount = Physics.RaycastNonAlloc(ray, worldHitBuffer, maxRayDistance, interactMask, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < directCount; i++)
             {
-                var found = hit.collider.GetComponentInParent<EVAInteractable>();
-                if (found != null && found.isInteractable)
+                var col = worldHitBuffer[i].collider;
+                if (col == null) continue;
+                var found = col.GetComponentInParent<EVAInteractable>();
+                if (found != null && found.IsSelectableForLocalPlayer && worldHitBuffer[i].distance < bestDist)
                 {
+                    bestDist = worldHitBuffer[i].distance;
                     next = found;
                 }
             }
 
-            // Hold TwistTool lock briefly during head-roll wobble so twisting bolts/dials doesn't drop mid-turn
+            // Forgiving SphereCast fallback for thin handrails & bolts on Cardboard VR, skipping ineligible roles
+            if (next == null)
+            {
+                bestDist = float.MaxValue;
+                int sphereCount = Physics.SphereCastNonAlloc(ray, 0.09f, worldHitBuffer, maxRayDistance, interactMask, QueryTriggerInteraction.Collide);
+                for (int i = 0; i < sphereCount; i++)
+                {
+                    var col = worldHitBuffer[i].collider;
+                    if (col == null) continue;
+                    var found = col.GetComponentInParent<EVAInteractable>();
+                    if (found != null && found.IsSelectableForLocalPlayer && worldHitBuffer[i].distance < bestDist)
+                    {
+                        bestDist = worldHitBuffer[i].distance;
+                        next = found;
+                    }
+                }
+            }
+
+            // Hold TwistTool lock briefly during head-roll wobble so twisting bolts/dials doesn't drop mid-turn,
+            // and give HoldHandle a short anti-jitter grace while tracking swinging objects in Cardboard VR.
             if (next == null &&
                 currentTarget != null &&
-                currentTarget.isInteractable &&
-                currentTarget.isActiveAndEnabled &&
+                currentTarget.IsSelectableForLocalPlayer &&
                 currentTarget.interactKind == EVAInteractKind.TwistTool &&
                 twistGraceTimer < TwistGraceDuration)
             {
                 twistGraceTimer += Time.deltaTime;
                 next = currentTarget;
             }
+            else if (next == null &&
+                currentTarget != null &&
+                currentTarget.IsSelectableForLocalPlayer &&
+                currentTarget.interactKind == EVAInteractKind.HoldHandle &&
+                holdGraceTimer < HoldGraceDuration)
+            {
+                holdGraceTimer += Time.deltaTime;
+                next = currentTarget;
+            }
             else if (next != null)
             {
                 twistGraceTimer = 0f;
+                holdGraceTimer = 0f;
             }
 
             if (next != currentTarget)
@@ -299,6 +335,7 @@ namespace Spacewalk
                 dwellTimer = 0f;
                 dwellFiredForCurrent = false;
                 twistGraceTimer = 0f;
+                holdGraceTimer = 0f;
                 if (currentTarget != null) currentTarget.SetHovered(true);
             }
         }
@@ -319,7 +356,9 @@ namespace Spacewalk
                 TwistSequence++;
                 LastTwistDirection = dir;
 
-                if (currentButton == null && currentTarget != null && currentTarget.interactKind == EVAInteractKind.TwistTool)
+                if (currentButton == null && currentTarget != null &&
+                    currentTarget.IsSelectableForLocalPlayer &&
+                    currentTarget.interactKind == EVAInteractKind.TwistTool)
                 {
                     OnHeadTwistAction?.Invoke(currentTarget, dir);
                 }

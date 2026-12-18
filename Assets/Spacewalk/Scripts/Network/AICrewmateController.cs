@@ -22,11 +22,12 @@ namespace Spacewalk
             int activeAnchorIndex,
             EVATaskBase activeTask,
             Vector3 aiEyePos,
+            Quaternion aiBaseRot,
             Vector3 aiShieldPos,
             bool debrisImminent,
             in SpacewalkStatePacket currentState)
         {
-            Vector3 targetWorld = aiEyePos + Vector3.forward * 2f;
+            Vector3 targetWorld = aiEyePos + (aiBaseRot * Vector3.forward) * 2f;
             bool isHolding = false;
             bool isAimingTool = false;
             bool isCovered = false;
@@ -56,12 +57,13 @@ namespace Spacewalk
                 }
             }
 
-            // Smooth natural head rotation toward target with gentle human micro-sway
-            Vector3 dir = (targetWorld - aiEyePos).normalized;
-            if (dir.sqrMagnitude > 0.0001f)
+            // Smooth natural head rotation toward target (in anchor-local space to match AstronautAvatar.headPivot)
+            Vector3 worldDir = targetWorld - aiEyePos;
+            if (worldDir.sqrMagnitude > 0.0001f)
             {
-                float wantYaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
-                float wantPitch = -Mathf.Asin(Mathf.Clamp(dir.y, -1f, 1f)) * Mathf.Rad2Deg;
+                Vector3 localDir = (Quaternion.Inverse(aiBaseRot) * worldDir).normalized;
+                float wantYaw = Mathf.Atan2(localDir.x, localDir.z) * Mathf.Rad2Deg;
+                float wantPitch = -Mathf.Asin(Mathf.Clamp(localDir.y, -1f, 1f)) * Mathf.Rad2Deg;
 
                 wantYaw += Mathf.Sin(missionTime * 1.7f) * 1.4f;
                 wantPitch += Mathf.Sin(missionTime * 2.3f) * 1.0f;

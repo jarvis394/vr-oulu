@@ -59,11 +59,7 @@ namespace Spacewalk
             ConfigureHighRefreshRate();
 #if !UNITY_EDITOR
             Screen.brightness = 1.0f;
-            if (Screen.orientation != ScreenOrientation.LandscapeLeft &&
-                Screen.orientation != ScreenOrientation.LandscapeRight)
-            {
-                Screen.orientation = ScreenOrientation.LandscapeLeft;
-            }
+            Screen.orientation = ScreenOrientation.LandscapeRight;
             ConfigureMainCameraForCardboardStereo();
 #endif
         }

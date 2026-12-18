@@ -41,6 +41,13 @@ namespace Spacewalk
         private float smoothedDishPitch;
         private float smoothedFreqStep = 4f;
         private float smoothedAmpStep = 4f;
+        private Vector3 freqDialBasePos;
+        private Vector3 ampDialBasePos;
+        private bool dialBasesCaptured;
+        private int lastFreqStep = -1;
+        private int lastAmpStep = -1;
+        private float freqPressKick;
+        private float ampPressKick;
 
         private static readonly Color32 ColBg         = new Color32(8, 20, 28, 255);
         private static readonly Color32 ColGrid       = new Color32(18, 48, 58, 255);
@@ -242,15 +249,33 @@ namespace Spacewalk
             }
 
             // Rotate Frequency & Amplitude rotary dials cleanly across 7 detent angles (-105..+105 deg)
+            // with crisp physical finger-press detent motion whenever tuned
+            if (!dialBasesCaptured)
+            {
+                if (frequencyDialTransform != null) freqDialBasePos = frequencyDialTransform.localPosition;
+                if (amplitudeDialTransform != null) ampDialBasePos = amplitudeDialTransform.localPosition;
+                dialBasesCaptured = true;
+            }
+            if (isTaskActive && !done && lastFreqStep >= 0 && curFreq != lastFreqStep) freqPressKick = 1f;
+            if (isTaskActive && !done && lastAmpStep >= 0 && curAmp != lastAmpStep) ampPressKick = 1f;
+            lastFreqStep = curFreq;
+            lastAmpStep = curAmp;
+            freqPressKick = Mathf.MoveTowards(freqPressKick, 0f, dt * 5.0f);
+            ampPressKick = Mathf.MoveTowards(ampPressKick, 0f, dt * 5.0f);
+
             if (frequencyDialTransform != null)
             {
                 float dialDeg = -(smoothedFreqStep - 4f) * 35f;
-                frequencyDialTransform.localRotation = Quaternion.Euler(0f, 0f, dialDeg);
+                float press = Mathf.Sin(freqPressKick * Mathf.PI);
+                frequencyDialTransform.localRotation = Quaternion.Euler(press * 4f, 0f, dialDeg);
+                frequencyDialTransform.localPosition = freqDialBasePos + new Vector3(0f, 0f, press * 0.015f);
             }
             if (amplitudeDialTransform != null)
             {
                 float dialDeg = -(smoothedAmpStep - 4f) * 35f;
-                amplitudeDialTransform.localRotation = Quaternion.Euler(0f, 0f, dialDeg);
+                float press = Mathf.Sin(ampPressKick * Mathf.PI);
+                amplitudeDialTransform.localRotation = Quaternion.Euler(press * 4f, 0f, dialDeg);
+                amplitudeDialTransform.localPosition = ampDialBasePos + new Vector3(0f, 0f, press * 0.015f);
             }
 
             if (frequencyDialInteractable != null)

@@ -33,12 +33,19 @@ namespace Spacewalk.Editor
         private static readonly string[] BuilderTrackedFiles =
         {
             "Assets/Spacewalk/Editor/SpacewalkProjectBuilder.cs",
-            "Assets/Spacewalk/Editor/SpacewalkCupolaLobbyBuilder.cs"
+            "Assets/Spacewalk/Editor/SpacewalkCupolaLobbyBuilder.cs",
+            "Assets/Spacewalk/Scripts/UI/SpacewalkIntroController.cs",
+            HardwarePath
         };
 
         static SpacewalkProjectBuilder()
         {
             EditorApplication.delayCall += AutoSyncSceneIfNeeded;
+            EditorApplication.playModeStateChanged += state =>
+            {
+                if (state == PlayModeStateChange.EnteredEditMode)
+                    EditorApplication.delayCall += AutoSyncSceneIfNeeded;
+            };
         }
 
         public static void AutoSyncSceneIfNeeded()
@@ -49,11 +56,12 @@ namespace Spacewalk.Editor
             }
 
             string currentHash = ComputeBuilderHash();
-            bool sceneMissing = !File.Exists(ScenePath);
+            bool sceneMissing = !File.Exists(ScenePath) || !File.Exists(IntroScenePath);
             string cachedHash = File.Exists(BuilderHashCachePath) ? File.ReadAllText(BuilderHashCachePath).Trim() : string.Empty;
 
             if (!sceneMissing && string.Equals(currentHash, cachedHash, System.StringComparison.Ordinal))
             {
+                ConfigurePlayModeStartScene();
                 return;
             }
 
@@ -61,6 +69,16 @@ namespace Spacewalk.Editor
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(BuilderHashCachePath));
                 File.WriteAllText(BuilderHashCachePath, currentHash);
+                ConfigurePlayModeStartScene();
+            }
+        }
+
+        private static void ConfigurePlayModeStartScene()
+        {
+            SceneAsset introAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(IntroScenePath);
+            if (introAsset != null && EditorSceneManager.playModeStartScene != introAsset)
+            {
+                EditorSceneManager.playModeStartScene = introAsset;
             }
         }
 
@@ -99,8 +117,10 @@ namespace Spacewalk.Editor
         private const float EarthPitch = 54f;
 
         private const string HighResSpherePath = "Assets/Spacewalk/Models/HighResEarthSphere.asset";
-        private const string ParabolicDishMeshPath = "Assets/Spacewalk/Models/ParabolicDishMesh.asset";
+        private const string HardwarePath = "Assets/Spacewalk/Models/ServiceHardware.glb";
         private const string AmbienceAudioPath = "Assets/Spacewalk/Audio/Spacewalk_Ambience.mp3";
+        private const string CupolaMusicAudioPath = "Assets/Spacewalk/Resources/Audio/cupola_space_ambience.ogg";
+        private const string IntroScenePath = "Assets/Spacewalk/Scenes/SpacewalkIntro.unity";
         private const string ScenePath = "Assets/Spacewalk/Scenes/SpacewalkEVA.unity";
 
         private struct MatPalette
@@ -127,6 +147,7 @@ namespace Spacewalk.Editor
             public Material beaconIdle;
             public Material beaconActive;
             public Material darkFrame;
+            public Material hardware;
             public Material ventGas;
             public Material smokePuff;
 
@@ -145,6 +166,19 @@ namespace Spacewalk.Editor
         public static void BuildEverythingBatch()
         {
             BuildEverythingInternal(showDialog: false);
+        }
+
+        public static void BuildIntroSceneBatch()
+        {
+            EnsureFolders();
+            AssetDatabase.Refresh();
+            ConfigureIntroTextures();
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+            BuildIntroScene();
+            AddSceneToBuildSettings(ScenePath);
+            AssetDatabase.SaveAssets();
+            Debug.Log("[Spacewalk] Built intro scene and updated Build Settings: " + IntroScenePath);
         }
 
         private static bool BuildEverythingInternal(bool showDialog)
@@ -175,6 +209,7 @@ namespace Spacewalk.Editor
             GameObject astroPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(AstroObjPath);
             Mesh smoothSphere = CreateOrLoadSmoothSphereMesh();
             MatPalette mats = BuildMaterials();
+            BuildIntroScene();
             BuildScene(mats, issPrefab, astroPrefab, smoothSphere);
 
             Debug.Log("[Spacewalk] Built revamped ISS scene with 7-window ISS Cupola lobby (8K panorama with floating crew equipment) and 4 ISS-mounted POI repair stations: " + ScenePath);
@@ -219,9 +254,11 @@ namespace Spacewalk.Editor
             ConfigureTex(TexDir, "T_TrussMetal_Albedo.jpg", 1024, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
             ConfigureTex(TexDir, "T_SpacesuitFabric_Albedo.jpg", 1024, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
             ConfigureTex(TexDir, "T_DebrisRock_Albedo.jpg", 1024, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
+            ConfigureTex(TexDir, "T_OuluMug.png", 2048, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
 
             // Pixelated diegetic UI icons stay crisp Point filtered!
             ConfigureTex(TexDir, "T_DiegeticIcons_Pixel.png", 128, FilterMode.Point, TextureWrapMode.Clamp, true, false);
+            ConfigureIntroTextures();
 
             // Real Astronaut PBR textures
             string[] prefixes = { "body", "boots_air", "helmet", "oxigen_harness" };
@@ -275,6 +312,34 @@ namespace Spacewalk.Editor
                 if (isEarthTex) androidSettings.compressionQuality = 100;
                 importer.SetPlatformTextureSettings(androidSettings);
             }
+            importer.SaveAndReimport();
+        }
+
+        private static void ConfigureIntroTextures()
+        {
+            ConfigureUiLogoTex("T_IntroAppIcon.png", 512);
+            ConfigureUiLogoTex("T_IntroOuluLogo.png", 1024);
+            ConfigureUiLogoTex("T_IntroCardboardIcon.png", 512);
+        }
+
+        private static void ConfigureUiLogoTex(string fileName, int maxSize)
+        {
+            string path = Path.Combine(TexDir, fileName).Replace("\\", "/");
+            if (!File.Exists(path)) return;
+
+            var importer = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (importer == null) return;
+
+            importer.textureType = TextureImporterType.Default;
+            importer.npotScale = TextureImporterNPOTScale.None;
+            importer.maxTextureSize = maxSize;
+            importer.filterMode = FilterMode.Bilinear;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.mipmapEnabled = false;
+            importer.sRGBTexture = true;
+            importer.alphaIsTransparency = true;
+            importer.textureCompression = TextureImporterCompression.Uncompressed;
+            importer.ClearPlatformTextureSettings("Android");
             importer.SaveAndReimport();
         }
 
@@ -413,22 +478,13 @@ namespace Spacewalk.Editor
             return mat;
         }
 
-        private static Material CreateAstroPbrMat(string matName, string texPrefix, float defaultMetallic, float smoothness)
+        private static Material CreateAstroMat(string matName, string texPrefix, float smoothness)
         {
-            return CreateOrUpdateMat(matName, "Universal Render Pipeline/Lit", mat =>
+            return CreateOrUpdateMat(matName, "Universal Render Pipeline/Simple Lit", mat =>
             {
                 mat.SetTexture("_BaseMap", LoadAstroTex(texPrefix + "_BaseColor.png"));
                 mat.SetColor("_BaseColor", Color.white);
-                Texture2D metalTex = LoadAstroTex(texPrefix + "_Metallic.png");
-                if (metalTex != null)
-                {
-                    mat.SetTexture("_MetallicGlossMap", metalTex);
-                    mat.EnableKeyword("_METALLICSPECGLOSSMAP");
-                }
-                else
-                {
-                    mat.SetFloat("_Metallic", defaultMetallic);
-                }
+                mat.DisableKeyword("_METALLICSPECGLOSSMAP");
                 mat.SetFloat("_Smoothness", smoothness);
 
                 Texture2D normTex = LoadAstroTex(texPrefix + "_Normal.png");
@@ -512,85 +568,71 @@ namespace Spacewalk.Editor
             });
 
             // Realistic balanced metallic PBR materials (no blown-out glare!)
-            m.hull = CreateOrUpdateMat("M_StationHull", "Universal Render Pipeline/Lit", mat =>
+            m.hull = CreateOrUpdateMat("M_StationHull", "Spacewalk/EquipmentUnlit", mat =>
             {
                 mat.SetTexture("_BaseMap", LoadTex("T_StationHull_Albedo.jpg"));
                 mat.SetColor("_BaseColor", new Color(0.76f, 0.79f, 0.83f));
-                mat.SetFloat("_Metallic", 0.62f);
-                mat.SetFloat("_Smoothness", 0.38f);
             });
 
-            m.cabinPanel = CreatePbrAccent("M_CabinPanel", new Color(0.24f, 0.28f, 0.34f), 0.55f, 0.44f, Color.black);
+            m.cabinPanel = CreateAccent("M_CabinPanel", new Color(0.24f, 0.28f, 0.34f), Color.black);
 
-            m.solar = CreateOrUpdateMat("M_SolarCells", "Universal Render Pipeline/Lit", mat =>
+            m.solar = CreateOrUpdateMat("M_SolarCells", "Spacewalk/EquipmentUnlit", mat =>
             {
                 mat.SetTexture("_BaseMap", LoadTex("T_SolarCells_Albedo.jpg"));
                 mat.SetColor("_BaseColor", new Color(0.88f, 0.92f, 0.98f));
                 mat.SetTextureScale("_BaseMap", new Vector2(2f, 2f));
-                mat.SetFloat("_Metallic", 0.42f);
-                mat.SetFloat("_Smoothness", 0.64f);
             });
 
-            m.goldFoil = CreateOrUpdateMat("M_GoldFoilMLI", "Universal Render Pipeline/Lit", mat =>
+            m.goldFoil = CreateOrUpdateMat("M_GoldFoilMLI", "Spacewalk/EquipmentUnlit", mat =>
             {
                 mat.SetTexture("_BaseMap", LoadTex("T_GoldFoilMLI_Albedo.jpg"));
                 mat.SetColor("_BaseColor", new Color(0.82f, 0.66f, 0.30f));
-                mat.SetFloat("_Metallic", 0.85f);
-                mat.SetFloat("_Smoothness", 0.48f);
-                mat.DisableKeyword("_EMISSION");
                 mat.SetColor("_EmissionColor", Color.black);
             });
 
-            m.yellowRail = CreateOrUpdateMat("M_HandrailYellow", "Universal Render Pipeline/Lit", mat =>
+            m.yellowRail = CreateOrUpdateMat("M_HandrailYellow", "Spacewalk/EquipmentUnlit", mat =>
             {
                 mat.SetTexture("_BaseMap", LoadTex("T_HandrailYellow_Albedo.jpg"));
                 mat.SetColor("_BaseColor", new Color(0.85f, 0.68f, 0.18f));
-                mat.SetFloat("_Metallic", 0.22f);
-                mat.SetFloat("_Smoothness", 0.38f);
-                mat.EnableKeyword("_EMISSION");
                 mat.SetColor("_EmissionColor", new Color(0.05f, 0.035f, 0.005f));
             });
 
-            m.truss = CreateOrUpdateMat("M_TrussMetal", "Universal Render Pipeline/Lit", mat =>
+            m.truss = CreateOrUpdateMat("M_TrussMetal", "Spacewalk/EquipmentUnlit", mat =>
             {
                 mat.SetTexture("_BaseMap", LoadTex("T_TrussMetal_Albedo.jpg"));
                 mat.SetColor("_BaseColor", new Color(0.72f, 0.75f, 0.79f));
-                mat.SetFloat("_Metallic", 0.75f);
-                mat.SetFloat("_Smoothness", 0.42f);
             });
 
-            m.suit = CreateOrUpdateMat("M_SpacesuitFabric", "Universal Render Pipeline/Lit", mat =>
+            m.suit = CreateOrUpdateMat("M_SpacesuitFabric", "Universal Render Pipeline/Simple Lit", mat =>
             {
                 mat.SetTexture("_BaseMap", LoadTex("T_SpacesuitFabric_Albedo.jpg"));
                 mat.SetColor("_BaseColor", new Color(0.92f, 0.93f, 0.95f));
-                mat.SetFloat("_Metallic", 0.02f);
                 mat.SetFloat("_Smoothness", 0.22f);
             });
 
-            m.visor = CreateOrUpdateMat("M_HelmetVisor", "Universal Render Pipeline/Lit", mat =>
+            m.visor = CreateOrUpdateMat("M_HelmetVisor", "Universal Render Pipeline/Simple Lit", mat =>
             {
                 mat.SetColor("_BaseColor", new Color(0.82f, 0.64f, 0.20f));
-                mat.SetFloat("_Metallic", 0.96f);
                 mat.SetFloat("_Smoothness", 0.92f);
             });
 
-            m.debris = CreateOrUpdateMat("M_DebrisRock", "Universal Render Pipeline/Lit", mat =>
+            m.debris = CreateOrUpdateMat("M_DebrisRock", "Spacewalk/EquipmentUnlit", mat =>
             {
                 mat.SetTexture("_BaseMap", LoadTex("T_DebrisRock_Albedo.jpg"));
                 mat.SetColor("_BaseColor", Color.white);
-                mat.SetFloat("_Metallic", 0.35f);
-                mat.SetFloat("_Smoothness", 0.25f);
             });
 
-            m.boltTodo = CreatePbrAccent("M_BoltTodo", new Color(0.66f, 0.70f, 0.76f), 0.82f, 0.52f, Color.black);
-            m.boltCurrent = CreatePbrAccent("M_BoltCurrent", new Color(0.86f, 0.52f, 0.12f), 0.45f, 0.45f, new Color(0.28f, 0.14f, 0.01f));
-            m.boltDone = CreatePbrAccent("M_BoltDone", new Color(0.22f, 0.80f, 0.48f), 0.35f, 0.50f, new Color(0.05f, 0.24f, 0.10f));
-            m.safeGreen = CreatePbrAccent("M_SafeGreen", new Color(0.22f, 0.84f, 0.50f), 0.2f, 0.58f, new Color(0.06f, 0.32f, 0.14f));
-            m.warnRed = CreatePbrAccent("M_WarnRed", new Color(0.88f, 0.22f, 0.25f), 0.2f, 0.55f, new Color(0.45f, 0.05f, 0.05f));
-            m.beaconIdle = CreatePbrAccent("M_BeaconIdle", new Color(0.84f, 0.66f, 0.18f), 0.35f, 0.48f, new Color(0.14f, 0.10f, 0.01f));
-            m.beaconActive = CreatePbrAccent("M_BeaconActive", new Color(0.26f, 0.78f, 0.96f), 0.3f, 0.55f, new Color(0.12f, 0.44f, 0.65f));
-            m.darkFrame = CreatePbrAccent("M_HelmetFrameDark", new Color(0.04f, 0.05f, 0.07f), 0.65f, 0.40f, Color.black);
-            m.ventGas = CreatePbrAccent("M_CoolantVentGas", new Color(0.84f, 0.94f, 1.0f), 0f, 0.2f, new Color(0.30f, 0.46f, 0.62f));
+            m.boltTodo = CreateAccent("M_BoltTodo", new Color(0.66f, 0.70f, 0.76f), Color.black);
+            m.boltCurrent = CreateAccent("M_BoltCurrent", new Color(0.86f, 0.52f, 0.12f), new Color(0.28f, 0.14f, 0.01f));
+            m.boltDone = CreateAccent("M_BoltDone", new Color(0.22f, 0.80f, 0.48f), new Color(0.05f, 0.24f, 0.10f));
+            m.safeGreen = CreateAccent("M_SafeGreen", new Color(0.22f, 0.84f, 0.50f), new Color(0.06f, 0.32f, 0.14f));
+            m.warnRed = CreateAccent("M_WarnRed", new Color(0.88f, 0.22f, 0.25f), new Color(0.45f, 0.05f, 0.05f));
+            m.beaconIdle = CreateAccent("M_BeaconIdle", new Color(0.84f, 0.66f, 0.18f), new Color(0.14f, 0.10f, 0.01f));
+            m.beaconActive = CreateAccent("M_BeaconActive", new Color(0.26f, 0.78f, 0.96f), new Color(0.12f, 0.44f, 0.65f));
+            m.darkFrame = CreateAccent("M_HelmetFrameDark", new Color(0.04f, 0.05f, 0.07f), Color.black);
+            m.hardware = CreateOrUpdateMat("M_ServiceHardware", "Spacewalk/ServiceHardware",
+                mat => mat.SetTexture("_BaseMap", LoadTex("T_TrussMetal_Albedo.jpg")));
+            m.ventGas = CreateAccent("M_CoolantVentGas", new Color(0.84f, 0.94f, 1.0f), new Color(0.30f, 0.46f, 0.62f));
             m.smokePuff = CreateSmokePuffMaterial();
 
             m.gazeBeam = CreateOrUpdateMat("M_GazeBeam", "Universal Render Pipeline/Unlit", mat =>
@@ -598,33 +640,22 @@ namespace Spacewalk.Editor
                 mat.SetColor("_BaseColor", new Color(0.38f, 0.86f, 1.0f, 0.42f));
             });
 
-            // Real Astronaut PBR materials from textures.rar
-            m.astroBody = CreateAstroPbrMat("M_Astro_Body", "body", 0.05f, 0.26f);
-            m.astroBoots = CreateAstroPbrMat("M_Astro_BootsAir", "boots_air", 0.45f, 0.45f);
-            m.astroHelmet = CreateAstroPbrMat("M_Astro_Helmet", "helmet", 0.85f, 0.85f);
-            m.astroHarness = CreateAstroPbrMat("M_Astro_Harness", "oxigen_harness", 0.35f, 0.38f);
+            // Astronaut materials retain normal maps for directional shading.
+            m.astroBody = CreateAstroMat("M_Astro_Body", "body", 0.26f);
+            m.astroBoots = CreateAstroMat("M_Astro_BootsAir", "boots_air", 0.45f);
+            m.astroHelmet = CreateAstroMat("M_Astro_Helmet", "helmet", 0.85f);
+            m.astroHarness = CreateAstroMat("M_Astro_Harness", "oxigen_harness", 0.38f);
 
             AssetDatabase.SaveAssets();
             return m;
         }
 
-        private static Material CreatePbrAccent(string name, Color baseCol, float metallic, float smoothness, Color emissive)
+        private static Material CreateAccent(string name, Color baseCol, Color emissive)
         {
-            return CreateOrUpdateMat(name, "Universal Render Pipeline/Lit", mat =>
+            return CreateOrUpdateMat(name, "Spacewalk/EquipmentUnlit", mat =>
             {
                 mat.SetColor("_BaseColor", baseCol);
-                mat.SetFloat("_Metallic", metallic);
-                mat.SetFloat("_Smoothness", smoothness);
-                if (emissive.maxColorComponent > 0.001f)
-                {
-                    mat.EnableKeyword("_EMISSION");
-                    mat.SetColor("_EmissionColor", emissive);
-                }
-                else
-                {
-                    mat.DisableKeyword("_EMISSION");
-                    mat.SetColor("_EmissionColor", Color.black);
-                }
+                mat.SetColor("_EmissionColor", emissive);
             });
         }
 
@@ -645,7 +676,7 @@ namespace Spacewalk.Editor
             sun.type = LightType.Directional;
             sun.color = new Color(1.0f, 0.985f, 0.955f);
             sun.intensity = 1.45f;
-            sun.shadows = LightShadows.Soft;
+            sun.shadows = LightShadows.None;
             sunGo.transform.rotation = Quaternion.Euler(-24f, 153f, 0f);
 
             GameObject earthBounceGo = new GameObject("Earthshine_FillLight");
@@ -692,10 +723,6 @@ namespace Spacewalk.Editor
                 issRendererBounds.Add(r.bounds);
             }
 
-            // Locate real ISS Points of Interest directly from ISS_stationary.glb hierarchy!
-            Bounds harmonyBounds = GetNodeBounds(issInstance.transform, "26 Harmony Node 2", ownRendererOnly: true,
-                fallback: new Bounds(new Vector3(0f, 0f, 11.4f), new Vector3(4.5f, 4.5f, 7.2f)));
-
             // Find BOTH real Zarya folded solar wings (_p = Port for Holder, _s = Starboard for Wrench)!
             Bounds zaryaPortBounds = FindZaryaFoldedWing(
                 issInstance.transform, "_p",
@@ -711,25 +738,18 @@ namespace Spacewalk.Editor
                 out Vector3 zaryaStbdRootPos,
                 out Vector3 zaryaStbdOutwardDir);
 
-            Bounds z1Bounds = GetNodeBounds(issInstance.transform, "06 Z1 Truss", ownRendererOnly: true,
-                fallback: new Bounds(new Vector3(0f, 4.8f, 0f), new Vector3(4.6f, 4.6f, 4.6f)));
-
-            Bounds s0Bounds = GetNodeBounds(issInstance.transform, "14 S0 Truss", ownRendererOnly: true,
-                fallback: new Bounds(new Vector3(0f, 5.2f, 3.2f), new Vector3(13.4f, 4.6f, 4.6f)));
-
             Bounds cupolaBounds = GetNodeBounds(issInstance.transform, "38 Cupola", ownRendererOnly: false,
                 fallback: new Bounds(new Vector3(-7.0f, -2.6f, 0f), new Vector3(3.0f, 1.8f, 3.0f)));
 
             Bounds s4Bounds = GetNodeBounds(issInstance.transform, "23 S4 Truss", ownRendererOnly: true,
                 fallback: new Bounds(new Vector3(26.8f, 5.0f, 2.5f), new Vector3(4.5f, 4.5f, 4.5f)));
 
-            // Compute exact POI workstation & astronaut anchor positions right on the ISS hull/truss
-            // Task 0: Harmony Node 2 Dorsal Hull Thermal Patch (raised so bottom rim & lower clamps sit cleanly above Harmony's curved hull)
-            Vector3 patchMountPos = new Vector3(harmonyBounds.center.x, harmonyBounds.max.y + 0.63f, harmonyBounds.center.z);
-            Vector3 posHarmonyAnchor = EnsureClearOfISS(
-                patchMountPos + new Vector3(0f, 0.52f, -1.78f),
-                (Vector3.up * 0.8f - Vector3.forward * 0.4f), issRendererBounds, 0.85f);
-            Quaternion rotHarmonyAnchor = LookHorizontalToward(posHarmonyAnchor, patchMountPos, 10f);
+            // Socket coordinates measured on the triangles of ISS_stationary.glb at
+            // 109 m span. Keep the rail level, pitch the eye slots independently.
+            // Harmony skin at x = ±.56 is y = 2.16. Saddle depth is .34 m.
+            Vector3 patchMountPos = new Vector3(0f, 2.48f, 13.2f);
+            Quaternion rotHarmonyAnchor = Quaternion.Euler(0, 180, 0);
+            Vector3 posHarmonyAnchor = patchMountPos + new Vector3(0, 1.48f, 1.65f);
 
             // Task 1: Zarya Dual Solar Wings (2nd task!)
             // Both players deploy their own wing simultaneously (Holder -> Port _p, Wrench -> Starboard _s),
@@ -750,19 +770,15 @@ namespace Spacewalk.Editor
             Vector3 portControlPos = holderZaryaPos + (holderZaryaRot * Vector3.forward) * 1.05f - Vector3.up * 0.14f;
             Vector3 stbdControlPos = wrenchZaryaPos + (wrenchZaryaRot * Vector3.forward) * 1.05f - Vector3.up * 0.14f;
 
-            // Task 2: Z1 Truss Zenith Ku-Band Antenna Dish (3rd task!)
-            Vector3 dishMountPos = new Vector3(z1Bounds.center.x, z1Bounds.max.y + 0.14f, z1Bounds.center.z);
-            Vector3 posZ1Anchor = EnsureClearOfISS(
-                dishMountPos + new Vector3(0f, 0.82f, -1.92f),
-                (Vector3.up * 0.8f - Vector3.forward * 0.4f), issRendererBounds, 0.85f);
-            Quaternion rotZ1Anchor = LookHorizontalToward(posZ1Anchor, dishMountPos + Vector3.up * 0.35f, 6f);
+            // Z1's bounds include two high antennas. Use the exposed deck between them.
+            Vector3 dishMountPos = new Vector3(-.8f, 5.33f + .78f, -.55f);
+            Vector3 posZ1Anchor = dishMountPos + new Vector3(0, .59f, -1.65f);
+            Quaternion rotZ1Anchor = Quaternion.identity;
 
-            // Task 3: S0 Central Truss Ammonia Coolant Manifold (4th task!)
-            Vector3 coolantMountPos = new Vector3(s0Bounds.center.x, s0Bounds.max.y + 0.10f, s0Bounds.center.z + 0.40f);
-            Vector3 posS0Anchor = EnsureClearOfISS(
-                coolantMountPos + new Vector3(0f, 0.68f, 1.72f),
-                (Vector3.up * 0.8f + Vector3.forward * 0.4f), issRendererBounds, 0.85f);
-            Quaternion rotS0Anchor = LookHorizontalToward(posS0Anchor, coolantMountPos, 10f);
+            // S0 slopes toward Destiny. The front and rear shoes differ by 22 cm.
+            Vector3 coolantMountPos = new Vector3(-3.2f, 7.51f, 5.1f);
+            Vector3 posS0Anchor = coolantMountPos + new Vector3(0, .59f, 1.65f);
+            Quaternion rotS0Anchor = Quaternion.Euler(0, 180, 0);
 
             // Scenic Overlook 4: Cupola Earth Overlook
             Vector3 posCupolaView = EnsureClearOfISS(
@@ -800,7 +816,13 @@ namespace Spacewalk.Editor
             anchors[5] = CreateHandrailAnchor(anchorsRoot.transform, 5, "S4 Solar Truss View",   posS4View,        rotS4View,        true, mats);
 
             // 5. Four Interactive ISS-Authentic EVA Repair Stations mounted directly on the ISS
-            Mesh parabolicDishMesh = CreateOrLoadParabolicDishMesh();
+            foreach (int i in new[] { 0, 2, 3 })
+            {
+                var station = anchors[i];
+                float pitch = i == 0 ? 39f : i == 2 ? 10f : 19f;
+                station.holderEyeSlot.localRotation = Quaternion.Euler(pitch, 9f, 0);
+                station.wrenchEyeSlot.localRotation = Quaternion.Euler(pitch, -9f, 0);
+            }
             GameObject tasksRoot = new GameObject("EVATasks");
             var tasks = new EVATaskBase[4];
             tasks[0] = BuildThermalPatchTask(tasksRoot.transform, anchors[0], patchMountPos, mats);
@@ -809,7 +831,7 @@ namespace Spacewalk.Editor
                 portControlPos, holderZaryaPos, zaryaPortOutwardDir, zaryaPortPanels, zaryaPortHinges,
                 stbdControlPos, wrenchZaryaPos, zaryaStbdOutwardDir, zaryaStbdPanels, zaryaStbdHinges,
                 mats);
-            tasks[2] = BuildCommsDishTask(tasksRoot.transform, anchors[2], dishMountPos, parabolicDishMesh, mats);
+            tasks[2] = BuildCommsDishTask(tasksRoot.transform, anchors[2], dishMountPos, mats);
             tasks[3] = BuildCoolantValveTask(tasksRoot.transform, anchors[3], coolantMountPos, mats);
 
             // 6. Readable Oculus-Style Info Cards (visible ONLY in Free Roam mode!)
@@ -905,6 +927,7 @@ namespace Spacewalk.Editor
             var aiCtrl = sysGo.AddComponent<AICrewmateController>();
             var audioDir = sysGo.AddComponent<EVAAudioDirector>();
             ConfigureAndAssignAmbienceAudio(audioDir);
+            ConfigureAndAssignTaskSfxAudio(audioDir);
 
             GameObject debrisGo = new GameObject("DebrisStormManager");
             var debrisMgr = debrisGo.AddComponent<DebrisStormManager>();
@@ -1109,7 +1132,14 @@ namespace Spacewalk.Editor
                 mat.SetVector("_CabinCenter", room.transform.position);
                 mat.SetVector("_CabinForward", room.transform.forward);
             });
-            SpacewalkCupolaLobbyBuilder.BuildZeroGFloatingProps(room.transform, equipment);
+            var mugMat = CreateOrUpdateMat("M_OuluMug", "Spacewalk/CrewEquipment", mat =>
+            {
+                mat.SetTexture("_BaseMap", LoadTex("T_OuluMug.png"));
+                mat.SetVector("_CabinCenter", room.transform.position);
+                mat.SetVector("_CabinForward", room.transform.forward);
+                mat.SetFloat("_UniformGloss", 0.55f);
+            });
+            SpacewalkCupolaLobbyBuilder.BuildZeroGFloatingProps(room.transform, equipment, mugMat);
             return room;
 
             Transform CreateMount(string name, int side)
@@ -1121,87 +1151,6 @@ namespace Spacewalk.Editor
                 mount.localPosition = mount.localRotation * new Vector3(0f, 0.02f, 2.1f);
                 return mount;
             }
-        }
-
-        private static Mesh CreateOrLoadParabolicDishMesh()
-        {
-            const int rings = 10;
-            const int segs = 32;
-            const float radius = 0.68f;
-            const float depth = 0.22f;
-
-            // Double-sided parabolic reflector bowl opening toward +Z
-            int sideVerts = (rings + 1) * (segs + 1);
-            var verts = new Vector3[sideVerts * 2];
-            var norms = new Vector3[sideVerts * 2];
-            var uvs = new Vector2[sideVerts * 2];
-
-            for (int r = 0; r <= rings; r++)
-            {
-                float rv = (float)r / rings;
-                float rad = rv * radius;
-                float z = rv * rv * depth;
-                float dzdr = 2f * rv * depth / radius;
-
-                for (int s = 0; s <= segs; s++)
-                {
-                    float u = (float)s / segs;
-                    float ang = u * Mathf.PI * 2f;
-                    float c = Mathf.Cos(ang);
-                    float sn = Mathf.Sin(ang);
-
-                    Vector3 p = new Vector3(c * rad, sn * rad, z);
-                    Vector3 nFront = new Vector3(-c * dzdr, -sn * dzdr, 1f).normalized;
-
-                    int idx = r * (segs + 1) + s;
-                    verts[idx] = p;
-                    norms[idx] = nFront;
-                    uvs[idx] = new Vector2(0.5f + c * rv * 0.5f, 0.5f + sn * rv * 0.5f);
-
-                    int bIdx = sideVerts + idx;
-                    verts[bIdx] = p + new Vector3(0f, 0f, -0.025f);
-                    norms[bIdx] = -nFront;
-                    uvs[bIdx] = uvs[idx];
-                }
-            }
-
-            var tris = new int[rings * segs * 6 * 2];
-            int t = 0;
-            for (int r = 0; r < rings; r++)
-            {
-                for (int s = 0; s < segs; s++)
-                {
-                    int i0 = r * (segs + 1) + s;
-                    int i1 = i0 + 1;
-                    int i2 = i0 + (segs + 1);
-                    int i3 = i2 + 1;
-
-                    // Concave front face (+Z)
-                    tris[t++] = i0; tris[t++] = i1; tris[t++] = i2;
-                    tris[t++] = i1; tris[t++] = i3; tris[t++] = i2;
-
-                    // Convex back shell (-Z)
-                    int b0 = sideVerts + i0;
-                    int b1 = sideVerts + i1;
-                    int b2 = sideVerts + i2;
-                    int b3 = sideVerts + i3;
-                    tris[t++] = b0; tris[t++] = b2; tris[t++] = b1;
-                    tris[t++] = b1; tris[t++] = b2; tris[t++] = b3;
-                }
-            }
-
-            Mesh mesh = new Mesh { name = "ParabolicDishMesh" };
-            mesh.vertices = verts;
-            mesh.normals = norms;
-            mesh.uv = uvs;
-            mesh.triangles = tris;
-            mesh.RecalculateBounds();
-
-            Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(ParabolicDishMeshPath);
-            if (existing != null) AssetDatabase.DeleteAsset(ParabolicDishMeshPath);
-            AssetDatabase.CreateAsset(mesh, ParabolicDishMeshPath);
-            AssetDatabase.SaveAssets();
-            return mesh;
         }
 
         /// <summary>
@@ -1321,29 +1270,28 @@ namespace Spacewalk.Editor
         private static void CreateRadialNeckBlurDisc(Transform suitRoot, MatPalette mats)
         {
             string texPath = $"{TexDir}/T_NeckRadialBlur.png";
-            if (!File.Exists(texPath))
+            const int sz = 256;
+            var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false);
+            float half = sz * 0.5f;
+            for (int y = 0; y < sz; y++)
             {
-                const int sz = 128;
-                var tex = new Texture2D(sz, sz, TextureFormat.RGBA32, false);
-                float half = sz * 0.5f;
-                for (int y = 0; y < sz; y++)
+                for (int x = 0; x < sz; x++)
                 {
-                    for (int x = 0; x < sz; x++)
-                    {
-                        float dx = (x + 0.5f - half) / half;
-                        float dy = (y + 0.5f - half) / half;
-                        float r = Mathf.Sqrt(dx * dx + dy * dy);
-                        // Smooth radial soft shadow/blur disc: opaque dark center fading cleanly to transparent at edge
-                        float alpha = 1f - Mathf.SmoothStep(0.32f, 0.96f, r);
-                        tex.SetPixel(x, y, new Color(0.02f, 0.03f, 0.05f, alpha));
-                    }
+                    float dx = (x + 0.5f - half) / half;
+                    float dy = (y + 0.5f - half) / half;
+                    float r = Mathf.Sqrt(dx * dx + dy * dy);
+                    // Pure black radial gradient: 100% opaque center covering the entire clipped torso/backpack
+                    // opening (r <= 0.80), feathering smoothly to transparent at the outer edge (r = 0.99).
+                    float u = Mathf.InverseLerp(0.80f, 0.99f, r);
+                    float alpha = 1f - Mathf.SmoothStep(0f, 1f, u);
+                    tex.SetPixel(x, y, new Color(0f, 0f, 0f, alpha));
                 }
-                tex.Apply();
-                File.WriteAllBytes(texPath, tex.EncodeToPNG());
-                Object.DestroyImmediate(tex);
-                AssetDatabase.ImportAsset(texPath);
-                ConfigureTex(TexDir, "T_NeckRadialBlur.png", 128, FilterMode.Bilinear, TextureWrapMode.Clamp, false, false);
             }
+            tex.Apply();
+            File.WriteAllBytes(texPath, tex.EncodeToPNG());
+            Object.DestroyImmediate(tex);
+            AssetDatabase.ImportAsset(texPath);
+            ConfigureTex(TexDir, "T_NeckRadialBlur.png", 256, FilterMode.Bilinear, TextureWrapMode.Clamp, false, false);
 
             Material neckMat = CreateOrUpdateMat("M_NeckRadialBlur", "Universal Render Pipeline/Unlit", mat =>
             {
@@ -1351,6 +1299,7 @@ namespace Spacewalk.Editor
                 mat.SetColor("_BaseColor", Color.white);
                 mat.SetFloat("_Surface", 1f); // Transparent
                 mat.SetFloat("_Blend", 0f);   // Alpha
+                mat.SetFloat("_Cull", 0f);    // Double-sided so it never culls from any head angle
                 mat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
                 mat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
                 mat.SetInt("_ZWrite", 0);
@@ -1358,8 +1307,15 @@ namespace Spacewalk.Editor
                 mat.renderQueue = (int)RenderQueue.Transparent;
             });
 
-            GameObject disc = CreatePrim(PrimitiveType.Quad, "NeckRadialBlurCap", suitRoot, new Vector3(0f, 2.45f, -0.10f), new Vector3(0.76f, 0.76f, 1f), neckMat, false);
+            // Elliptical cap covering the full clipped torso + shoulder + oxygen harness opening (x in [-0.56,+0.56], z in [-0.73,+0.17])
+            GameObject disc = CreatePrim(PrimitiveType.Quad, "NeckRadialBlurCap", suitRoot, new Vector3(0f, 2.45f, -0.25f), new Vector3(1.44f, 1.16f, 1f), neckMat, false);
             disc.transform.localRotation = Quaternion.Euler(90f, 0f, 0f); // Faces upward toward camera when looking down
+            var mr = disc.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+            }
         }
 
         private static Transform CreateBone(string name, Transform parent, Vector3 localPos)
@@ -1372,34 +1328,49 @@ namespace Spacewalk.Editor
             return go.transform;
         }
 
-        private static Mesh CreateOrSaveSkinnedAstroMesh(Mesh source, string partName, Matrix4x4[] bindPoses, float clipAboveY)
+        private static Mesh CreateOrSaveSkinnedAstroMesh(
+            Mesh source,
+            string partName,
+            Matrix4x4[] bindPoses,
+            float clipAboveY,
+            string assetPrefix = "Rigged_",
+            bool reuseExistingAsset = false)
         {
             string safeName = partName.Replace(".", "_").Replace(" ", "_");
-            string assetPath = $"{AstroRigMeshDir}/Rigged_{safeName}.asset";
+            string assetPath = $"{AstroRigMeshDir}/{assetPrefix}{safeName}.asset";
+
+            Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(assetPath);
+            if (reuseExistingAsset && existing != null)
+            {
+                return existing;
+            }
 
             Mesh mesh = Object.Instantiate(source);
-            mesh.name = "Rigged_" + safeName;
+            mesh.name = assetPrefix + safeName;
 
             Vector3[] verts = mesh.vertices;
 
-            // Clip any triangle that reaches above the neck/collar line (removes helmet base collar & neck rings!)
-            for (int sm = 0; sm < mesh.subMeshCount; sm++)
+            // Clip any triangle that reaches above the neck/collar line (only when clipAboveY is finite)
+            if (clipAboveY < 50f)
             {
-                int[] srcTris = mesh.GetTriangles(sm);
-                var kept = new List<int>(srcTris.Length);
-                for (int i = 0; i < srcTris.Length; i += 3)
+                for (int sm = 0; sm < mesh.subMeshCount; sm++)
                 {
-                    Vector3 v0 = verts[srcTris[i]];
-                    Vector3 v1 = verts[srcTris[i + 1]];
-                    Vector3 v2 = verts[srcTris[i + 2]];
-                    if (v0.y <= clipAboveY && v1.y <= clipAboveY && v2.y <= clipAboveY)
+                    int[] srcTris = mesh.GetTriangles(sm);
+                    var kept = new List<int>(srcTris.Length);
+                    for (int i = 0; i < srcTris.Length; i += 3)
                     {
-                        kept.Add(srcTris[i]);
-                        kept.Add(srcTris[i + 1]);
-                        kept.Add(srcTris[i + 2]);
+                        Vector3 v0 = verts[srcTris[i]];
+                        Vector3 v1 = verts[srcTris[i + 1]];
+                        Vector3 v2 = verts[srcTris[i + 2]];
+                        if (v0.y <= clipAboveY && v1.y <= clipAboveY && v2.y <= clipAboveY)
+                        {
+                            kept.Add(srcTris[i]);
+                            kept.Add(srcTris[i + 1]);
+                            kept.Add(srcTris[i + 2]);
+                        }
                     }
+                    mesh.SetTriangles(kept, sm);
                 }
-                mesh.SetTriangles(kept, sm);
             }
             var weights = new BoneWeight[verts.Length];
 
@@ -1462,8 +1433,13 @@ namespace Spacewalk.Editor
             mesh.bindposes = bindPoses;
             mesh.RecalculateBounds();
 
-            Mesh existing = AssetDatabase.LoadAssetAtPath<Mesh>(assetPath);
-            if (existing != null) AssetDatabase.DeleteAsset(assetPath);
+            if (existing != null)
+            {
+                EditorUtility.CopySerialized(mesh, existing);
+                Object.DestroyImmediate(mesh);
+                EditorUtility.SetDirty(existing);
+                return existing;
+            }
             AssetDatabase.CreateAsset(mesh, assetPath);
             return mesh;
         }
@@ -1748,9 +1724,27 @@ namespace Spacewalk.Editor
             }
         }
 
+        // Separate meshes let task scripts drive pivots without tinting an entire
+        // assembly when only its status lamp should change.
+        private static GameObject Hardware(Transform parent, string part, Material material, Vector3? position = null)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(HardwarePath);
+            foreach (var source in model.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (source.name != part) continue;
+                var go = new GameObject(part);
+                go.transform.SetParent(parent, false);
+                go.transform.localPosition = position ?? source.transform.localPosition;
+                go.AddComponent<MeshFilter>().sharedMesh = source.sharedMesh;
+                go.AddComponent<MeshRenderer>().sharedMaterial = material;
+                return go;
+            }
+            throw new System.InvalidOperationException($"Missing {part} in {HardwarePath}");
+        }
+
         /// <summary>
         /// Task 4: S0 Central Truss EATCS Ammonia Coolant Manifold.
-        /// Mounted directly onto the S0 Truss with braided coolant lines, quick-disconnect collars,
+        /// Mounted directly onto the S0 Truss with rigid coolant lines, quick-disconnect collars,
         /// analog pressure gauge, yellow bleed lever, and heavy spoked ISS EVA rotary valve.
         /// </summary>
         private static CoolantValveTask BuildCoolantValveTask(Transform parent, HandrailAnchor anchor, Vector3 mountPos, MatPalette mats)
@@ -1765,15 +1759,9 @@ namespace Spacewalk.Editor
             task.safeMat = mats.safeGreen;
             task.warnMat = mats.warnRed;
 
-            // ISS EATCS Thermal Control Radiator Box + Gold MLI Wrap + Quick-Disconnect Ammonia Lines
-            CreatePrim(PrimitiveType.Cube, "EATCS_Housing", root.transform, Vector3.zero, new Vector3(1.52f, 0.88f, 0.36f), mats.hull, false);
-            CreatePrim(PrimitiveType.Cube, "ThermalMLIBlanket", root.transform, new Vector3(0f, 0.46f, 0f), new Vector3(1.44f, 0.06f, 0.32f), mats.goldFoil, false);
-            CreatePrim(PrimitiveType.Cylinder, "AmmoniaLine_L", root.transform, new Vector3(-0.88f, -0.35f, 0.04f), new Vector3(0.14f, 0.75f, 0.14f), mats.truss, false);
-            CreatePrim(PrimitiveType.Cylinder, "AmmoniaLine_R", root.transform, new Vector3( 0.88f, -0.35f, 0.04f), new Vector3(0.14f, 0.75f, 0.14f), mats.truss, false);
-            CreatePrim(PrimitiveType.Cylinder, "QDCollar_L", root.transform, new Vector3(-0.88f, 0.08f, 0.04f), new Vector3(0.20f, 0.08f, 0.20f), mats.goldFoil, false);
-            CreatePrim(PrimitiveType.Cylinder, "QDCollar_R", root.transform, new Vector3( 0.88f, 0.08f, 0.04f), new Vector3(0.20f, 0.08f, 0.20f), mats.goldFoil, false);
-
-            GameObject lever = CreatePrim(PrimitiveType.Cylinder, "BleedLever", root.transform, new Vector3(-0.46f, -0.05f, -0.24f), new Vector3(0.065f, 0.24f, 0.065f), mats.yellowRail, true);
+            Hardware(root.transform, "Manifold", mats.hardware);
+            var lever = Hardware(root.transform, "Bleed", mats.hardware);
+            lever.AddComponent<BoxCollider>().size = new Vector3(.46f, .24f, .18f);
             var lInt = lever.AddComponent<EVAInteractable>();
             lInt.interactableId = "coolant_bleed";
             lInt.interactKind = EVAInteractKind.HoldHandle;
@@ -1782,28 +1770,11 @@ namespace Spacewalk.Editor
             lInt.iconIndex = 0;
             lInt.highlightRenderer = lever.GetComponent<Renderer>();
             task.bleedLeverInteractable = lInt;
-
-            CreatePrim(PrimitiveType.Cylinder, "PressureDial", root.transform, new Vector3(-0.46f, 0.28f, -0.19f), new Vector3(0.24f, 0.02f, 0.24f), mats.darkFrame, false)
-                .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            GameObject needlePivot = new GameObject("NeedlePivot");
-            needlePivot.transform.SetParent(root.transform, false);
-            needlePivot.transform.localPosition = new Vector3(-0.46f, 0.28f, -0.22f);
-            CreatePrim(PrimitiveType.Cube, "Needle", needlePivot.transform, new Vector3(0f, 0.05f, 0f), new Vector3(0.016f, 0.10f, 0.01f), mats.warnRed, false);
-            task.pressureNeedleTransform = needlePivot.transform;
-
-            GameObject lightOrb = CreatePrim(PrimitiveType.Sphere, "PressureLight", root.transform, new Vector3(0f, 0.28f, -0.20f), Vector3.one * 0.11f, mats.safeGreen, false);
-            task.pressureLightRenderer = lightOrb.GetComponent<Renderer>();
-
-            GameObject wheelPivot = new GameObject("ValveWheelPivot");
-            wheelPivot.transform.SetParent(root.transform, false);
-            wheelPivot.transform.localPosition = new Vector3(0.42f, 0f, -0.26f);
-            task.valveWheelTransform = wheelPivot.transform;
-
-            GameObject hub = CreatePrim(PrimitiveType.Cylinder, "WheelHub", wheelPivot.transform, Vector3.zero, new Vector3(0.36f, 0.05f, 0.36f), mats.boltCurrent, true);
-            hub.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            CreatePrim(PrimitiveType.Cube, "SpokeH", wheelPivot.transform, Vector3.zero, new Vector3(0.46f, 0.05f, 0.06f), mats.yellowRail, false);
-            CreatePrim(PrimitiveType.Cube, "SpokeV", wheelPivot.transform, Vector3.zero, new Vector3(0.05f, 0.46f, 0.06f), mats.yellowRail, false);
-
+            task.pressureNeedleTransform = Hardware(root.transform, "Needle", mats.hardware).transform;
+            task.pressureLightRenderer = Hardware(root.transform, "PressureLamp", mats.warnRed).GetComponent<Renderer>();
+            var hub = Hardware(root.transform, "Wheel", mats.hardware);
+            task.valveWheelTransform = hub.transform;
+            hub.AddComponent<SphereCollider>().radius = .28f;
             var wInt = hub.AddComponent<EVAInteractable>();
             wInt.interactableId = "coolant_wheel";
             wInt.interactKind = EVAInteractKind.TwistTool;
@@ -1813,12 +1784,10 @@ namespace Spacewalk.Editor
             wInt.highlightRenderer = hub.GetComponent<Renderer>();
             task.valveWheelInteractable = wInt;
 
-            GameObject jet = CreatePrim(PrimitiveType.Cylinder, "VentJet", root.transform, new Vector3(0f, 0.65f, -0.1f), new Vector3(0.18f, 0.6f, 0.18f), mats.ventGas, false);
+            // Keep the pressure burst and leak on the same relief fitting.
+            GameObject jet = CreatePrim(PrimitiveType.Cylinder, "VentJet", root.transform, new Vector3(.42f, .65f, -.15f), new Vector3(.18f, .6f, .18f), mats.ventGas, false);
             jet.SetActive(false);
             task.ventJetVisual = jet.transform;
-
-            // Cracked flange nozzle + billowing ammonia leak smoke right above the valve wheel so the leak is unmistakable!
-            CreatePrim(PrimitiveType.Cylinder, "LeakingPipeFlange", root.transform, new Vector3(0.42f, 0.44f, -0.14f), new Vector3(0.14f, 0.12f, 0.14f), mats.warnRed, false);
             task.leakSmokeParticles = CreateCoolantSmokeSystem(
                 "CoolantLeakSmoke",
                 root.transform,
@@ -1960,7 +1929,7 @@ namespace Spacewalk.Editor
         /// Holder tunes Frequency (1/7..7/7) on the left dial; Wrench tunes Amplitude (1/7..7/7) on the right dial.
         /// The parabolic dish aims dynamically toward the randomized target angle as both players match the waveform!
         /// </summary>
-        private static CommsDishTask BuildCommsDishTask(Transform parent, HandrailAnchor anchor, Vector3 mountPos, Mesh parabolicDishMesh, MatPalette mats)
+        private static CommsDishTask BuildCommsDishTask(Transform parent, HandrailAnchor anchor, Vector3 mountPos, MatPalette mats)
         {
             GameObject root = new GameObject("Task2_Z1CommsDish");
             root.transform.SetParent(parent, false);
@@ -1972,63 +1941,15 @@ namespace Spacewalk.Editor
             task.alignedMat = mats.safeGreen;
             task.misalignedMat = mats.boltCurrent;
             task.dialIdleMat = mats.boltTodo;
+            Hardware(root.transform, "Receiver", mats.hardware);
+            task.dishPivotTransform = Hardware(root.transform, "Reflector", mats.hardware).transform;
+            var screen = CreatePrim(PrimitiveType.Quad, "OscilloscopeScreen", root.transform,
+                new Vector3(0, .15f, -.128f), new Vector3(.98f, .48f, 1), mats.darkFrame, false);
+            task.oscilloscopeScreenRenderer = screen.GetComponent<Renderer>();
 
-            // Z1 Zenith Pedestal Base & Gold MLI Gimbal Housing (behind the oscilloscope console)
-            CreatePrim(PrimitiveType.Cylinder, "Z1_CommsPedestal", root.transform, new Vector3(0f, -0.35f, 0.55f), new Vector3(0.24f, 0.52f, 0.24f), mats.truss, false);
-            CreatePrim(PrimitiveType.Cube, "GimbalMLIBox", root.transform, new Vector3(0f, 0.08f, 0.55f), new Vector3(0.42f, 0.28f, 0.36f), mats.goldFoil, false);
-
-            // Rotating Parabolic Ku-Band Dish Pivot mounted cleanly above/behind the oscilloscope panel
-            GameObject dishPivot = new GameObject("DishPivot");
-            dishPivot.transform.SetParent(root.transform, false);
-            dishPivot.transform.localPosition = new Vector3(0f, 0.72f, 0.55f);
-            task.dishPivotTransform = dishPivot.transform;
-
-            GameObject dishGo = new GameObject("SGANT_ParabolicDish");
-            dishGo.transform.SetParent(dishPivot.transform, false);
-            dishGo.transform.localPosition = Vector3.zero;
-            dishGo.transform.localRotation = Quaternion.Euler(-16f, 0f, 0f);
-            dishGo.AddComponent<MeshFilter>().sharedMesh = parabolicDishMesh;
-            var dishRend = dishGo.AddComponent<MeshRenderer>();
-            dishRend.sharedMaterial = mats.hull;
-
-            // Tripod Feed-Horn Struts & Golden Ku-Band Receiver Horn
-            CreatePrim(PrimitiveType.Cylinder, "FeedHorn", dishGo.transform, new Vector3(0f, 0f, 0.32f), new Vector3(0.08f, 0.24f, 0.08f), mats.goldFoil, false)
-                .transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            for (int i = 0; i < 3; i++)
-            {
-                float ang = i * 120f * Mathf.Deg2Rad;
-                Vector3 rim = new Vector3(Mathf.Cos(ang) * 0.48f, Mathf.Sin(ang) * 0.48f, 0.12f);
-                Vector3 tip = new Vector3(0f, 0f, 0.46f);
-                Vector3 mid = (rim + tip) * 0.5f;
-                GameObject strut = CreatePrim(PrimitiveType.Cylinder, "TripodStrut_" + i, dishGo.transform, mid, new Vector3(0.022f, Vector3.Distance(rim, tip) * 0.5f, 0.022f), mats.truss, false);
-                strut.transform.localRotation = Quaternion.FromToRotation(Vector3.up, (tip - rim).normalized);
-            }
-
-            // Oscilloscope Control Panel right in front of the astronauts
-            GameObject console = new GameObject("OscilloscopeConsole");
-            console.transform.SetParent(root.transform, false);
-            console.transform.localPosition = new Vector3(0f, 0.02f, -0.32f);
-            console.transform.localRotation = Quaternion.Euler(14f, 0f, 0f);
-
-            CreatePrim(PrimitiveType.Cube, "ConsoleChassis", console.transform, Vector3.zero, new Vector3(1.24f, 0.86f, 0.16f), mats.cabinPanel, false);
-            CreatePrim(PrimitiveType.Cube, "ScopeBezel", console.transform, new Vector3(0f, 0.14f, -0.075f), new Vector3(1.06f, 0.54f, 0.03f), mats.darkFrame, false);
-
-            // Live Procedural Oscilloscope Screen Quad (faces -Z toward both astronauts!)
-            GameObject screenQuad = CreatePrim(PrimitiveType.Quad, "OscilloscopeScreen", console.transform, new Vector3(0f, 0.14f, -0.095f), new Vector3(0.98f, 0.48f, 1f), mats.darkFrame, false);
-            task.oscilloscopeScreenRenderer = screenQuad.GetComponent<Renderer>();
-
-            // Left Rotary Dial (Player 1 — Holder: Frequency 1/7..7/7)
-            GameObject freqPivot = new GameObject("FrequencyDialPivot");
-            freqPivot.transform.SetParent(console.transform, false);
-            freqPivot.transform.localPosition = new Vector3(-0.36f, -0.25f, -0.10f);
-            task.frequencyDialTransform = freqPivot.transform;
-
-            GameObject freqKnob = CreatePrim(PrimitiveType.Cylinder, "FrequencyKnob", freqPivot.transform, Vector3.zero, new Vector3(0.20f, 0.055f, 0.20f), mats.boltCurrent, true);
-            freqKnob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            var fCol = freqKnob.GetComponent<Collider>() as CapsuleCollider;
-            if (fCol != null) fCol.radius *= 1.8f;
-            CreatePrim(PrimitiveType.Cube, "FreqPointer", freqPivot.transform, new Vector3(0f, 0.06f, -0.045f), new Vector3(0.032f, 0.11f, 0.03f), mats.yellowRail, false);
-
+            var freqKnob = Hardware(root.transform, "Tuner", mats.hardware, new Vector3(-.36f, -.25f, -.175f));
+            task.frequencyDialTransform = freqKnob.transform;
+            freqKnob.AddComponent<SphereCollider>().radius = .2f;
             var fInt = freqKnob.AddComponent<EVAInteractable>();
             fInt.interactableId = "dish_freq";
             fInt.interactKind = EVAInteractKind.TwistTool;
@@ -2037,20 +1958,12 @@ namespace Spacewalk.Editor
             fInt.iconIndex = 1;
             fInt.highlightRenderer = freqKnob.GetComponent<Renderer>();
             task.frequencyDialInteractable = fInt;
-            task.frequencyDialRenderer = freqKnob.GetComponent<Renderer>();
+            task.frequencyDialRenderer = Hardware(freqKnob.transform, "IndexLight", mats.boltTodo,
+                new Vector3(0, .075f, -.083f)).GetComponent<Renderer>();
 
-            // Right Rotary Dial (Player 2 — Wrench: Amplitude 1/7..7/7)
-            GameObject ampPivot = new GameObject("AmplitudeDialPivot");
-            ampPivot.transform.SetParent(console.transform, false);
-            ampPivot.transform.localPosition = new Vector3(0.36f, -0.25f, -0.10f);
-            task.amplitudeDialTransform = ampPivot.transform;
-
-            GameObject ampKnob = CreatePrim(PrimitiveType.Cylinder, "AmplitudeKnob", ampPivot.transform, Vector3.zero, new Vector3(0.20f, 0.055f, 0.20f), mats.boltCurrent, true);
-            ampKnob.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
-            var aCol = ampKnob.GetComponent<Collider>() as CapsuleCollider;
-            if (aCol != null) aCol.radius *= 1.8f;
-            CreatePrim(PrimitiveType.Cube, "AmpPointer", ampPivot.transform, new Vector3(0f, 0.06f, -0.045f), new Vector3(0.032f, 0.11f, 0.03f), mats.yellowRail, false);
-
+            var ampKnob = Hardware(root.transform, "Tuner", mats.hardware, new Vector3(.36f, -.25f, -.175f));
+            task.amplitudeDialTransform = ampKnob.transform;
+            ampKnob.AddComponent<SphereCollider>().radius = .2f;
             var aInt = ampKnob.AddComponent<EVAInteractable>();
             aInt.interactableId = "dish_amp";
             aInt.interactKind = EVAInteractKind.TwistTool;
@@ -2059,43 +1972,41 @@ namespace Spacewalk.Editor
             aInt.iconIndex = 1;
             aInt.highlightRenderer = ampKnob.GetComponent<Renderer>();
             task.amplitudeDialInteractable = aInt;
-            task.amplitudeDialRenderer = ampKnob.GetComponent<Renderer>();
-
+            task.amplitudeDialRenderer = Hardware(ampKnob.transform, "IndexLight", mats.boltTodo,
+                new Vector3(0, .075f, -.083f)).GetComponent<Renderer>();
             return task;
         }
 
         /// <summary>
         /// Task 1: Harmony Node 2 Pressurized Hull Thermal Patch.
         /// Mounted flush on the dorsal hull crown of Harmony Node 2 with Whipple shield frame,
-        /// micrometeoroid impact crater, golden Kapton MLI blanket, and 3 rotary micro-conical fasteners.
+        /// a quilted MLI blanket and three captive fasteners.
         /// </summary>
         private static ThermalPatchTask BuildThermalPatchTask(Transform parent, HandrailAnchor anchor, Vector3 mountPos, MatPalette mats)
         {
             GameObject root = new GameObject("Task0_HarmonyThermalPatch");
             root.transform.SetParent(parent, false);
             root.transform.position = mountPos;
-            root.transform.rotation = LookHorizontalToward(anchor.transform.position, mountPos, 12f);
+            root.transform.rotation = LookHorizontalToward(anchor.transform.position, mountPos, 90f);
 
             var task = root.AddComponent<ThermalPatchTask>();
             task.anchorIndex = anchor.anchorIndex;
             task.clampTodoMat = mats.boltTodo;
             task.clampCurrentMat = mats.boltCurrent;
             task.clampDoneMat = mats.boltDone;
+            task.looseSwingRadiusX = 0.42f;
+            task.looseSwingRadiusY = 0.24f;
+            task.looseLiftHeight = 0.36f;
+            task.swingArcClearance = 0.14f;
+            task.heldShakeAmplitude = 0.0045f;
+            task.heldShakeAngleDeg = 1.1f;
 
-            // ISS Module Whipple Shield Tile Frame mounted flush to Harmony Node 2's dorsal skin
-            CreatePrim(PrimitiveType.Cube, "WhippleHullFrame", root.transform, new Vector3(0f, 0f, 0.08f), new Vector3(1.62f, 1.06f, 0.08f), mats.hull, false);
-            CreatePrim(PrimitiveType.Cube, "HullRimTop", root.transform, new Vector3(0f, 0.54f, 0.06f), new Vector3(1.66f, 0.06f, 0.12f), mats.truss, false);
-            CreatePrim(PrimitiveType.Cube, "HullRimBot", root.transform, new Vector3(0f, -0.54f, 0.06f), new Vector3(1.66f, 0.06f, 0.12f), mats.truss, false);
-            CreatePrim(PrimitiveType.Sphere, "MicrometeoroidCrater", root.transform, new Vector3(0f, 0f, 0.03f), new Vector3(0.34f, 0.26f, 0.05f), mats.darkFrame, false);
-
-            GameObject patchPivot = new GameObject("GoldPatchPivot");
-            patchPivot.transform.SetParent(root.transform, false);
-            task.patchPivot = patchPivot.transform;
-
-            GameObject patchSheet = CreatePrim(PrimitiveType.Cube, "KaptonMLIPatch", patchPivot.transform, Vector3.zero, new Vector3(0.92f, 0.68f, 0.035f), mats.goldFoil, true);
-            CreatePrim(PrimitiveType.Cylinder, "PatchEVAGrip", patchPivot.transform, new Vector3(0f, 0f, -0.045f), new Vector3(0.035f, 0.22f, 0.035f), mats.yellowRail, false)
-                .transform.localRotation = Quaternion.Euler(0f, 0f, 90f);
-
+            Hardware(root.transform, "Harmony", mats.hardware);
+            var patchSheet = Hardware(root.transform, "Blanket", mats.hardware);
+            task.patchPivot = patchSheet.transform;
+            var pad = patchSheet.AddComponent<BoxCollider>();
+            pad.center = new Vector3(0, 0, -.06f);
+            pad.size = new Vector3(1.14f, .78f, .26f);
             var pInt = patchSheet.AddComponent<EVAInteractable>();
             pInt.interactableId = "patch_hold";
             pInt.interactKind = EVAInteractKind.HoldHandle;
@@ -2104,20 +2015,18 @@ namespace Spacewalk.Editor
             pInt.iconIndex = 0;
             pInt.highlightRenderer = patchSheet.GetComponent<Renderer>();
             task.patchHoldInteractable = pInt;
-
             Vector3[] clampPos =
             {
-                new Vector3(0f, 0.42f, -0.04f),
-                new Vector3(0.54f, -0.28f, -0.04f),
-                new Vector3(-0.54f, -0.28f, -0.04f)
+                new Vector3(0f, .42f, -.225f),
+                new Vector3(.54f, -.28f, -.225f),
+                new Vector3(-.54f, -.28f, -.225f)
             };
-
             task.clampInteractables = new EVAInteractable[3];
             task.clampRenderers = new Renderer[3];
             for (int i = 0; i < 3; i++)
             {
-                GameObject clamp = CreatePrim(PrimitiveType.Cylinder, "RotaryFastener_" + (i + 1), root.transform, clampPos[i], new Vector3(0.16f, 0.05f, 0.16f), mats.boltTodo, true);
-                clamp.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);
+                var clamp = Hardware(root.transform, "ClampLamp", mats.boltTodo, clampPos[i]);
+                clamp.AddComponent<SphereCollider>().radius = .15f;
                 var cInt = clamp.AddComponent<EVAInteractable>();
                 cInt.interactableId = "patch_clamp_" + i;
                 cInt.interactKind = EVAInteractKind.TwistTool;
@@ -2156,13 +2065,69 @@ namespace Spacewalk.Editor
 
             if (astroPrefab != null)
             {
-                GameObject model = (GameObject)PrefabUtility.InstantiatePrefab(astroPrefab);
-                model.name = "AstronautMesh";
-                model.transform.SetParent(root.transform, false);
-                model.transform.localPosition = new Vector3(0f, -1.60f, -0.05f);
-                model.transform.localRotation = Quaternion.identity;
-                model.transform.localScale = Vector3.one * 0.55f;
-                ApplyAstronautMaterials(model, mats, hideHelmet: false);
+                GameObject suitRoot = new GameObject("AstronautMesh");
+                suitRoot.transform.SetParent(root.transform, false);
+                suitRoot.transform.localPosition = new Vector3(0f, -1.60f, -0.05f);
+                suitRoot.transform.localRotation = Quaternion.identity;
+                suitRoot.transform.localScale = Vector3.one * 0.55f;
+                av.suitRoot = suitRoot.transform;
+
+                // 7-bone upper-body/arm skeleton matching astronaut_3d_model.obj so partner arms can reach & hold EVA parts!
+                Transform boneTorso     = CreateBone("Bone_Torso",      suitRoot.transform, Vector3.zero);
+                Transform boneShoulderL = CreateBone("Bone_Shoulder_L", boneTorso,          new Vector3(-0.36f, 2.38f, -0.15f));
+                Transform boneElbowL    = CreateBone("Bone_Elbow_L",    boneShoulderL,      new Vector3(-0.20f, -0.36f, -0.01f));
+                Transform boneWristL    = CreateBone("Bone_Wrist_L",    boneElbowL,         new Vector3(-0.16f, -0.26f,  0.06f));
+
+                Transform boneShoulderR = CreateBone("Bone_Shoulder_R", boneTorso,          new Vector3( 0.36f, 2.38f, -0.15f));
+                Transform boneElbowR    = CreateBone("Bone_Elbow_R",    boneShoulderR,      new Vector3( 0.20f, -0.36f, -0.01f));
+                Transform boneWristR    = CreateBone("Bone_Wrist_R",    boneElbowR,         new Vector3( 0.16f, -0.26f,  0.06f));
+
+                Transform[] bones = { boneTorso, boneShoulderL, boneElbowL, boneWristL, boneShoulderR, boneElbowR, boneWristR };
+                Matrix4x4[] bindPoses = new Matrix4x4[bones.Length];
+                for (int i = 0; i < bones.Length; i++)
+                {
+                    bindPoses[i] = bones[i].worldToLocalMatrix * suitRoot.transform.localToWorldMatrix;
+                }
+
+                if (!Directory.Exists(AstroRigMeshDir)) Directory.CreateDirectory(AstroRigMeshDir);
+
+                bool reuseMesh = role == EVARole.Wrench;
+                foreach (MeshFilter srcMf in astroPrefab.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (srcMf.sharedMesh == null) continue;
+                    Mesh skinnedMesh = CreateOrSaveSkinnedAstroMesh(
+                        srcMf.sharedMesh,
+                        srcMf.gameObject.name,
+                        bindPoses,
+                        clipAboveY: 100f,
+                        assetPrefix: "Partner_",
+                        reuseExistingAsset: reuseMesh);
+                    if (skinnedMesh.triangles.Length == 0) continue;
+
+                    GameObject partGo = new GameObject("PartnerRigged_" + srcMf.gameObject.name);
+                    partGo.transform.SetParent(suitRoot.transform, false);
+
+                    var smr = partGo.AddComponent<SkinnedMeshRenderer>();
+                    smr.sharedMesh = skinnedMesh;
+                    smr.bones = bones;
+                    smr.rootBone = boneTorso;
+                    smr.updateWhenOffscreen = true;
+
+                    string n = srcMf.gameObject.name.ToLowerInvariant();
+                    if (n.Contains("helmet") && !n.Contains("boots")) smr.sharedMaterial = mats.astroHelmet;
+                    else if (n.Contains("boots")) smr.sharedMaterial = mats.astroBoots;
+                    else if (n.Contains("oxigen") || n.Contains("harness")) smr.sharedMaterial = mats.astroHarness;
+                    else smr.sharedMaterial = mats.astroBody;
+                }
+                AssetDatabase.SaveAssets();
+
+                av.torsoBone = boneTorso;
+                av.shoulderL = boneShoulderL;
+                av.elbowL = boneElbowL;
+                av.wristL = boneWristL;
+                av.shoulderR = boneShoulderR;
+                av.elbowR = boneElbowR;
+                av.wristR = boneWristR;
             }
             else
             {
@@ -2203,30 +2168,238 @@ namespace Spacewalk.Editor
 
         private static void ConfigureAndAssignAmbienceAudio(EVAAudioDirector audioDir)
         {
-            if (audioDir == null || !File.Exists(AmbienceAudioPath)) return;
+            if (audioDir == null) return;
 
-            var importer = AssetImporter.GetAtPath(AmbienceAudioPath) as AudioImporter;
+            if (File.Exists(AmbienceAudioPath))
+            {
+                var importer = AssetImporter.GetAtPath(AmbienceAudioPath) as AudioImporter;
+                if (importer != null)
+                {
+                    var settings = importer.defaultSampleSettings;
+                    settings.loadType = AudioClipLoadType.CompressedInMemory;
+                    settings.compressionFormat = AudioCompressionFormat.Vorbis;
+                    settings.quality = 0.7f;
+                    importer.defaultSampleSettings = settings;
+                    importer.SaveAndReimport();
+                }
+
+                audioDir.ambienceClip = AssetDatabase.LoadAssetAtPath<AudioClip>(AmbienceAudioPath);
+                audioDir.ambienceVolume = 0.42f;
+                audioDir.ambienceCrossfadeSeconds = 3.5f;
+            }
+
+            if (File.Exists(CupolaMusicAudioPath))
+            {
+                var cupolaImporter = AssetImporter.GetAtPath(CupolaMusicAudioPath) as AudioImporter;
+                if (cupolaImporter != null)
+                {
+                    var settings = cupolaImporter.defaultSampleSettings;
+                    settings.loadType = AudioClipLoadType.CompressedInMemory;
+                    settings.compressionFormat = AudioCompressionFormat.Vorbis;
+                    settings.quality = 0.75f;
+                    cupolaImporter.defaultSampleSettings = settings;
+                    cupolaImporter.SaveAndReimport();
+                }
+
+                audioDir.cupolaAmbienceClip = AssetDatabase.LoadAssetAtPath<AudioClip>(CupolaMusicAudioPath);
+                audioDir.cupolaAmbienceVolume = 0.06f;
+                audioDir.cupolaFadeInSeconds = 2.4f;
+                audioDir.cupolaFadeOutSeconds = 0.55f;
+            }
+        }
+
+        private static void ConfigureAndAssignTaskSfxAudio(EVAAudioDirector audioDir)
+        {
+            if (audioDir == null) return;
+
+            audioDir.wrenchTurnClips = LoadAndConfigureSfxClips(
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_wrench_01.wav",
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_wrench_02.wav",
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_wrench_03.wav");
+
+            audioDir.solarCrankClips = LoadAndConfigureSfxClips(
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_solar_01.wav",
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_solar_02.wav",
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_solar_03.wav");
+
+            audioDir.commsDialClips = LoadAndConfigureSfxClips(
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_dial_01.wav",
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_dial_02.wav");
+
+            audioDir.coolantValveClips = LoadAndConfigureSfxClips(
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_valve_01.wav",
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_valve_02.wav",
+                "Assets/Spacewalk/Resources/Audio/sfx_progress_valve_03.wav");
+
+            audioDir.clampLockClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_step_clamp_lock.wav");
+            audioDir.solarWingLockClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_step_solar_wing.wav");
+            audioDir.signalLockClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_step_signal_lock.wav");
+            audioDir.stepLockOverrideClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_step_lock.wav");
+            audioDir.taskCompleteOverrideClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_task_complete.wav");
+            audioDir.missionWinOverrideClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_mission_win.wav");
+            audioDir.debrisWarningOverrideClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_debris_warning.wav");
+            audioDir.debrisShieldedClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_debris_shielded.wav");
+            audioDir.debrisHitClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_debris_hit.wav");
+        }
+
+        private static AudioClip[] LoadAndConfigureSfxClips(params string[] paths)
+        {
+            var list = new List<AudioClip>(paths.Length);
+            for (int i = 0; i < paths.Length; i++)
+            {
+                AudioClip clip = LoadAndConfigureSfxClip(paths[i]);
+                if (clip != null) list.Add(clip);
+            }
+            return list.Count > 0 ? list.ToArray() : null;
+        }
+
+        private static AudioClip LoadAndConfigureSfxClip(string assetPath)
+        {
+            if (string.IsNullOrEmpty(assetPath) || !File.Exists(assetPath)) return null;
+
+            var importer = AssetImporter.GetAtPath(assetPath) as AudioImporter;
             if (importer != null)
             {
                 var settings = importer.defaultSampleSettings;
-                settings.loadType = AudioClipLoadType.CompressedInMemory;
-                settings.compressionFormat = AudioCompressionFormat.Vorbis;
-                settings.quality = 0.7f;
+                settings.loadType = AudioClipLoadType.DecompressOnLoad;
+                settings.compressionFormat = AudioCompressionFormat.ADPCM;
                 importer.defaultSampleSettings = settings;
                 importer.SaveAndReimport();
             }
 
-            audioDir.ambienceClip = AssetDatabase.LoadAssetAtPath<AudioClip>(AmbienceAudioPath);
-            audioDir.ambienceVolume = 0.42f;
-            audioDir.ambienceCrossfadeSeconds = 3.5f;
+            return AssetDatabase.LoadAssetAtPath<AudioClip>(assetPath);
+        }
+
+        private static void BuildIntroScene()
+        {
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            RenderSettings.skybox = null;
+            RenderSettings.ambientMode = AmbientMode.Flat;
+            RenderSettings.ambientLight = Color.black;
+            RenderSettings.fog = false;
+            RenderSettings.sun = null;
+
+            GameObject rigRoot = new GameObject("Player_IntroRig");
+            GameObject camGo = new GameObject("Main Camera");
+            camGo.tag = "MainCamera";
+            camGo.transform.SetParent(rigRoot.transform, false);
+
+            Camera mainCam = camGo.AddComponent<Camera>();
+            mainCam.nearClipPlane = 0.04f;
+            mainCam.farClipPlane = 100f;
+            mainCam.fieldOfView = 68f;
+            mainCam.clearFlags = CameraClearFlags.SolidColor;
+            mainCam.backgroundColor = Color.black;
+            mainCam.allowHDR = false;
+            camGo.AddComponent<AudioListener>();
+
+            var urpCam = camGo.AddComponent<UniversalAdditionalCameraData>();
+            urpCam.antialiasing = AntialiasingMode.None;
+            urpCam.renderPostProcessing = false;
+            urpCam.allowXRRendering = true;
+
+            var tpd = camGo.AddComponent<TrackedPoseDriver>();
+            tpd.trackingType = TrackedPoseDriver.TrackingType.RotationOnly;
+            tpd.updateType = TrackedPoseDriver.UpdateType.UpdateAndBeforeRender;
+            tpd.ignoreTrackingState = true;
+            tpd.rotationInput = new InputActionProperty(new InputAction("Rotation Input", InputActionType.Value, "<XRHMD>/centerEyeRotation", expectedControlType: "Quaternion"));
+            tpd.positionInput = new InputActionProperty(new InputAction("Position Input", InputActionType.Value, "<XRHMD>/centerEyePosition", expectedControlType: "Vector3"));
+
+            GameObject interactorPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(CardboardAndroidBuildFix.InteractorPrefabPath);
+            if (interactorPrefab != null)
+            {
+                GameObject interactorInstance = (GameObject)PrefabUtility.InstantiatePrefab(interactorPrefab, camGo.transform);
+                interactorInstance.name = "Interactor";
+                interactorInstance.transform.localPosition = Vector3.zero;
+                interactorInstance.transform.localRotation = Quaternion.identity;
+                interactorInstance.transform.localScale = Vector3.one * 0.45f;
+            }
+
+            var headCtrl = rigRoot.AddComponent<EVAHeadController>();
+            headCtrl.Configure(rigRoot.transform, camGo.transform);
+
+            var gazeInteractor = rigRoot.AddComponent<EVAGazeInteractor>();
+            gazeInteractor.Configure(headCtrl);
+
+            GameObject sysGo = new GameObject("IntroSystems");
+            var xrSwitcher = sysGo.AddComponent<XRModeSwitcher>();
+
+            var intro = sysGo.AddComponent<SpacewalkIntroController>();
+            intro.xrSwitcher = xrSwitcher;
+            intro.headController = headCtrl;
+            intro.gazeInteractor = gazeInteractor;
+            intro.appIconTexture = LoadTex("T_IntroAppIcon.png");
+            intro.ouluLogoTexture = LoadTex("T_IntroOuluLogo.png");
+            intro.cardboardIconTexture = LoadTex("T_IntroCardboardIcon.png");
+            intro.enterClickClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_ui_enter_click.wav");
+            intro.enterClickVolume = 0.45f;
+            intro.targetSceneName = "SpacewalkEVA";
+            intro.fadeInDuration = 1.0f;
+            intro.fadeOutDuration = 1.0f;
+            intro.gameFadeInDuration = 5.0f;
+
+            GameObject esGo = new GameObject("EventSystem");
+            esGo.AddComponent<EventSystem>();
+            esGo.AddComponent<InputSystemUIInputModule>();
+
+            EditorSceneManager.SaveScene(scene, IntroScenePath);
         }
 
         private static void AddSceneToBuildSettings(string scenePath)
         {
             var scenes = new List<EditorBuildSettingsScene>(EditorBuildSettings.scenes);
-            scenes.RemoveAll(s => s.path == scenePath);
-            scenes.Insert(0, new EditorBuildSettingsScene(scenePath, true));
+            // Emilia's ruler scripts use build indices 0 and 1 and advance to VR at 2 (Intro -> EVA at 3).
+            const string rulerDir = "Packages/com.vrsystems.cardboard-calibration/Runtime/Ruler/";
+            const string xDpi = rulerDir + "Ruler_Scene_xdpi.unity";
+            const string yDpi = rulerDir + "Ruler_Scene_ydpi.unity";
+            scenes.RemoveAll(s => s.path == IntroScenePath || s.path == scenePath || s.path == xDpi || s.path == yDpi);
+            scenes.Insert(0, new EditorBuildSettingsScene(xDpi, true));
+            scenes.Insert(1, new EditorBuildSettingsScene(yDpi, true));
+            scenes.Insert(2, new EditorBuildSettingsScene(IntroScenePath, true));
+            scenes.Insert(3, new EditorBuildSettingsScene(scenePath, true));
             EditorBuildSettings.scenes = scenes.ToArray();
+            AssetDatabase.SaveAssets();
+        }
+    }
+
+    // Convert the embedded glTF materials in the processed scene only. Keep the
+    // NASA source model intact and share one replacement per original material.
+    public sealed class StationUnlitProcessor : IProcessSceneWithReport
+    {
+        public int callbackOrder => 0;
+
+        public void OnProcessScene(Scene scene, BuildReport report)
+        {
+            if (scene.path != "Assets/Spacewalk/Scenes/SpacewalkEVA.unity") return;
+
+            var replacements = new Dictionary<Material, Material>();
+            var shader = Shader.Find("Spacewalk/EquipmentUnlit");
+            foreach (var root in scene.GetRootGameObjects())
+            {
+                if (root.name != "ISS_Stationary_NASA") continue;
+                foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                {
+                    var materials = renderer.sharedMaterials;
+                    bool changed = false;
+                    for (int i = 0; i < materials.Length; i++)
+                    {
+                        var source = materials[i];
+                        if (!source || !source.HasProperty("baseColorTexture")) continue;
+                        if (!replacements.TryGetValue(source, out var unlit))
+                        {
+                            unlit = new Material(shader) { name = source.name };
+                            unlit.SetTexture("_BaseMap", source.GetTexture("baseColorTexture"));
+                            unlit.SetTextureScale("_BaseMap", source.GetTextureScale("baseColorTexture"));
+                            unlit.SetTextureOffset("_BaseMap", source.GetTextureOffset("baseColorTexture"));
+                            unlit.SetColor("_BaseColor", source.GetVector("baseColorFactor"));
+                            replacements.Add(source, unlit);
+                        }
+                        materials[i] = unlit;
+                        changed = true;
+                    }
+                    if (changed) renderer.sharedMaterials = materials;
+                }
+            }
         }
     }
 

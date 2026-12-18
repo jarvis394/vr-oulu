@@ -104,6 +104,7 @@ namespace Spacewalk
         public float aiPitch;
         public float aiRoll;
         public int aiIsHolding;
+        public int aiIsAimingTool;
         public int aiIsCovered;
 
         // Remote human pose & lobby info mirrored from host
@@ -112,6 +113,9 @@ namespace Spacewalk
         public float hostYaw;
         public float hostPitch;
         public float hostRoll;
+        public int hostIsHolding;
+        public int hostIsAimingTool;
+        public int hostIsCovered;
         public string hostName;
         public string hostColorHex;
         public int connectedPlayers;

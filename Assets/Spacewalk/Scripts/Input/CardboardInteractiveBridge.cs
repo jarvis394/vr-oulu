@@ -75,7 +75,7 @@ namespace Spacewalk
         private void SyncColliderState()
         {
             if (evaInteractable == null || cachedColliders == null || cachedColliders.Length == 0) return;
-            bool shouldEnable = evaInteractable.isInteractable && evaInteractable.isActiveAndEnabled;
+            bool shouldEnable = evaInteractable.IsSelectableForLocalPlayer;
             for (int i = 0; i < cachedColliders.Length; i++)
             {
                 var col = cachedColliders[i];
@@ -101,7 +101,7 @@ namespace Spacewalk
                 return;
             }
 
-            if (evaInteractable != null && evaInteractable.isInteractable && evaInteractable.isActiveAndEnabled)
+            if (evaInteractable != null && evaInteractable.IsSelectableForLocalPlayer)
             {
                 var interactor = EVAGazeInteractor.Instance ?? FindAnyObjectByType<EVAGazeInteractor>();
                 if (interactor == null) return;

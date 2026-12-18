@@ -90,6 +90,7 @@ namespace Spacewalk
         private Image reticleCenterDot;
         private Image reticleProgressRing;
         private Image damageFlashImg;
+        private float debrisGlowFade;
         private Image comfortFadeImg;
 
         private Material alwaysOnTopUiMat;
@@ -245,6 +246,7 @@ namespace Spacewalk
             if (rightWristCanvas != null) rightWristCanvas.gameObject.SetActive(visible);
             if (!visible)
             {
+                debrisGlowFade = 0f;
                 ApplyLeftHandViewImmediate(false);
                 if (worldPromptCanvas != null) worldPromptCanvas.gameObject.SetActive(false);
             }
@@ -539,8 +541,11 @@ namespace Spacewalk
                 }
             }
 
-            // --- VISOR RADIAL EDGE ALERT & FADE SNAP ---
-            float warnEdgeFlash = debrisWarn ? (0.42f + 0.24f * (0.5f + 0.5f * Mathf.Sin(Time.time * 9f))) : 0f;
+            // Ease the warning independently so damage still flashes immediately.
+            const float warningFadeSeconds = 0.3f;
+            debrisGlowFade = Mathf.MoveTowards(debrisGlowFade, debrisWarn ? 1f : 0f, Time.deltaTime / warningFadeSeconds);
+            float pulse = 0.54f + 0.12f * Mathf.Sin(Time.time * 9f);
+            float warnEdgeFlash = pulse * Mathf.SmoothStep(0f, 1f, debrisGlowFade);
             float alertAlpha = Mathf.Clamp01(Mathf.Max(damageFlashAlpha * 0.85f, warnEdgeFlash));
             if (damageFlashImg != null)
             {
@@ -665,9 +670,10 @@ namespace Spacewalk
             reticleProgressRing.enabled = false;
             ApplyAlwaysOnTop(reticleProgressRing);
 
-            // Created last so fade-to-black cleanly covers the entire viewport including the reticle
-            comfortFadeImg = CreateOverlayImage(go.transform, "ComfortFade", Color.clear);
-            comfortFadeImg.enabled = false;
+            // Created last so fade-to-black cleanly covers the entire viewport including the reticle.
+            // Starts opaque black so entering from SpacewalkIntro has zero 1-frame flash before the 5s fade-in.
+            comfortFadeImg = CreateOverlayImage(go.transform, "ComfortFade", Color.black);
+            comfortFadeImg.enabled = true;
         }
 
         private void BuildWristOrbitControls(SpacewalkGameManager manager)
@@ -1134,6 +1140,14 @@ namespace Spacewalk
             }
             else
             {
+                // The fallback gradient uses sprite UVs, so fit it to the visible frustum.
+                if (TryGetComponent(out Camera visorCamera))
+                {
+                    float depth = parent.localPosition.z;
+                    Vector3 corner = parent.InverseTransformPoint(visorCamera.ViewportToWorldPoint(new Vector3(1f, 1f, depth)));
+                    rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 0.5f);
+                    rt.sizeDelta = new Vector2(corner.x, corner.y) * 2f;
+                }
                 img.sprite = GetOrCreateFallbackVignetteSprite();
                 ApplyAlwaysOnTop(img);
             }
@@ -1159,8 +1173,8 @@ namespace Spacewalk
                 {
                     float nx = (x / (float)(size - 1)) * 2f - 1f;
                     float r = Mathf.Sqrt(nx * nx + ny * ny);
-                    float edge = Mathf.SmoothStep(0.56f, 1.0f, r);
-                    float alpha = Mathf.Pow(Mathf.Clamp01(edge), 1.55f);
+                    float edge = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.56f, 1f, r));
+                    float alpha = Mathf.Pow(edge, 1.55f);
                     pixels[y * size + x] = new Color(1f, 1f, 1f, alpha);
                 }
             }

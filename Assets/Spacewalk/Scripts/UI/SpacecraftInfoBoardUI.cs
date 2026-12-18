@@ -249,7 +249,7 @@ namespace Spacewalk
                 new Vector2(359f, -150f), new Vector2(302f, 204f));
             CreateMetricCard(factsPanel.transform,
                 SpacewalkLocalization.T("Solar Power", "Aurinkovoima"), "120 kW",
-                SpacewalkLocalization.T("8 giant solar wings make power", "8 valtavaa aurinkosiipeä tuottaa sähköä"),
+                SpacewalkLocalization.T("Enough to power about 40 homes at once", "Riittää sähköksi noin 40 kotiin yhtä aikaa"),
                 new Vector2(682f, -150f), new Vector2(302f, 204f));
 
             CreateMetricCard(factsPanel.transform,

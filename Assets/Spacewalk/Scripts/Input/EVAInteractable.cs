@@ -7,6 +7,8 @@ namespace Spacewalk
     /// </summary>
     public class EVAInteractable : MonoBehaviour
     {
+        public static EVARole ActiveLocalRole { get; set; } = EVARole.None;
+
         public string interactableId = "";
         public EVAInteractKind interactKind = EVAInteractKind.HoldHandle;
         public EVARole allowedRole = EVARole.None; // None = any role can interact
@@ -16,6 +18,12 @@ namespace Spacewalk
         public int iconIndex = 0; // 0=Hand, 1=Wrench, 2=Anchor, 3=Shield
         public float dwellDuration = 1.05f;
         public bool isInteractable = true;
+
+        public bool IsAllowedForLocalRole =>
+            allowedRole == EVARole.None || ActiveLocalRole == EVARole.None || allowedRole == ActiveLocalRole;
+
+        public bool IsSelectableForLocalPlayer =>
+            isInteractable && isActiveAndEnabled && IsAllowedForLocalRole;
 
         [Header("Gaze Safe Area")]
         [Tooltip("Minimum world-space spherical gaze radius for TwistTool screws, bolts, clamps, valves, and dials.")]
@@ -28,6 +36,7 @@ namespace Spacewalk
 
         private MaterialPropertyBlock propBlock;
         private bool isHovered;
+        private Collider[] cachedColliders;
 
         private void Awake()
         {
@@ -44,6 +53,8 @@ namespace Spacewalk
                 EnsureTwistSafeAreaCollider();
             }
 
+            cachedColliders = GetComponents<Collider>();
+
             if (interactKind == EVAInteractKind.TwistTool ||
                 interactKind == EVAInteractKind.HandrailAnchor ||
                 interactKind == EVAInteractKind.SciencePlacard)
@@ -51,6 +62,43 @@ namespace Spacewalk
                 var bridge = GetComponent<CardboardInteractiveBridge>();
                 if (bridge == null) bridge = gameObject.AddComponent<CardboardInteractiveBridge>();
                 bridge.BindEVAInteractable(this);
+            }
+
+            SyncRoleAndActiveColliders();
+        }
+
+        private void OnEnable()
+        {
+            if (cachedColliders == null || cachedColliders.Length == 0)
+            {
+                cachedColliders = GetComponents<Collider>();
+            }
+            SyncRoleAndActiveColliders();
+        }
+
+        private void LateUpdate()
+        {
+            SyncRoleAndActiveColliders();
+        }
+
+        public void SyncRoleAndActiveColliders()
+        {
+            if (interactKind == EVAInteractKind.WhippleShield) return;
+            if (cachedColliders == null || cachedColliders.Length == 0) return;
+
+            bool shouldEnable = IsSelectableForLocalPlayer;
+            for (int i = 0; i < cachedColliders.Length; i++)
+            {
+                var col = cachedColliders[i];
+                if (col != null && col.enabled != shouldEnable)
+                {
+                    col.enabled = shouldEnable;
+                }
+            }
+
+            if (!shouldEnable && isHovered)
+            {
+                SetHovered(false);
             }
         }
 

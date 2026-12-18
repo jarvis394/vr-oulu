@@ -199,10 +199,21 @@ namespace Spacewalk
         {
             if (dwellFillImage == null) return;
             var frt = dwellFillImage.rectTransform;
-            frt.anchorMin = Vector2.zero;
-            frt.anchorMax = new Vector2(dwellProgress, 1f);
-            frt.offsetMin = Vector2.zero;
-            frt.offsetMax = Vector2.zero;
+            if (dwellFillImage.type == Image.Type.Filled)
+            {
+                frt.anchorMin = Vector2.zero;
+                frt.anchorMax = Vector2.one;
+                frt.offsetMin = Vector2.zero;
+                frt.offsetMax = Vector2.zero;
+                dwellFillImage.fillAmount = dwellProgress;
+            }
+            else
+            {
+                frt.anchorMin = Vector2.zero;
+                frt.anchorMax = new Vector2(dwellProgress, 1f);
+                frt.offsetMin = Vector2.zero;
+                frt.offsetMax = Vector2.zero;
+            }
             // Bright Oculus Blue sweep on slate buttons; crisp translucent white sweep on already-blue selected buttons
             dwellFillImage.color = selected
                 ? new Color(1f, 1f, 1f, 0.34f)

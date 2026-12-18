@@ -5,6 +5,7 @@ Shader "Spacewalk/CrewEquipment"
         [NoScaleOffset] _BaseMap ("Equipment atlas", 2D) = "white" {}
         [HideInInspector] _CabinCenter ("Cabin center", Vector) = (0,-80,0,1)
         [HideInInspector] _CabinForward ("Cabin forward", Vector) = (0,-.819152,.573576,0)
+        _UniformGloss ("Uniform gloss (0 = atlas tiles)", Range(0, 1)) = 0
     }
     SubShader
     {
@@ -21,6 +22,7 @@ Shader "Spacewalk/CrewEquipment"
             CBUFFER_START(UnityPerMaterial)
                 float4 _CabinCenter;
                 float4 _CabinForward;
+                float _UniformGloss;
             CBUFFER_END
             struct Attributes
             {
@@ -48,10 +50,18 @@ Shader "Spacewalk/CrewEquipment"
                 o.normal = TransformObjectToWorldNormal(v.normal);
                 o.view = GetWorldSpaceNormalizeViewDir(world);
                 o.uv = v.uv;
-                // Atlas rows run top to bottom. UV padding keeps each face in one tile.
-                float tile = floor(v.uv.x * 4) + 4 * floor((1 - v.uv.y) * 4);
-                o.finish.x = (tile == 1 || tile == 2 || tile == 9 || tile == 12) ? .8h : .08h;
-                o.finish.y = (tile == 10 || tile == 15) ? 1.h : 0.h;
+                if (_UniformGloss > 0.001)
+                {
+                    o.finish.x = (half)_UniformGloss;
+                    o.finish.y = 0.h;
+                }
+                else
+                {
+                    // Atlas rows run top to bottom. UV padding keeps each face in one tile.
+                    float tile = floor(v.uv.x * 4) + 4 * floor((1 - v.uv.y) * 4);
+                    o.finish.x = (tile == 1 || tile == 2 || tile == 9 || tile == 12) ? .8h : .08h;
+                    o.finish.y = (tile == 10 || tile == 15) ? 1.h : 0.h;
+                }
                 // Match the panorama falloff from 53 to 121 degrees off the window axis.
                 // Evaluate in the fixed cabin frame to keep both eyes and all head poses consistent.
                 float facing = dot(normalize(world - _CabinCenter.xyz), _CabinForward.xyz);

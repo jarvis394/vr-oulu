@@ -181,7 +181,12 @@ namespace Spacewalk
                 $"Score {state.score}    Time {mins}:{secs:00}    Suit {Mathf.RoundToInt(state.suitIntegrity)}%",
                 $"Pisteet {state.score}    Aika {mins}:{secs:00}    Puku {Mathf.RoundToInt(state.suitIntegrity)}%"));
 
-            FadeToView(LobbyView.Report);
+            if (fadeSwapCoroutine != null)
+            {
+                StopCoroutine(fadeSwapCoroutine);
+                fadeSwapCoroutine = null;
+            }
+            SwitchViewImmediate(LobbyView.Report);
         }
 
         public void HideAll()

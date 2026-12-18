@@ -248,7 +248,9 @@ namespace Spacewalk.Editor
             {
                 for (int i = 0; i < slots.Length; i++)
                 {
-                    slots[i].SetTextures(icon, icon);
+                    // Preserve the optional monochrome layer on newer Android targets.
+                    slots[i].SetTexture(icon, 0);
+                    slots[i].SetTexture(icon, 1);
                 }
                 PlayerSettings.SetPlatformIcons(NamedBuildTarget.Android, AndroidPlatformIconKind.Adaptive, slots);
             }

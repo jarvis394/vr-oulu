@@ -48,12 +48,71 @@ namespace Spacewalk
         private float smoothedToolTwist;
         private bool wristDisplaysInitialized;
 
+        private bool localHolding;
+        private bool localAimingTool;
+        private bool localCovered;
+        private bool localTwoHandedHold;
+        private bool hasLocalTarget;
+        private Vector3 localTargetWorld;
+        private float holdReachBlend;
+        private float toolReachBlend;
+        private float coverBlend;
+        private Vector2 smoothedAimAngles;
+
+        public void SetInteractionState(bool isHolding, bool isAimingTool, bool isCovered, bool twoHandedHold, bool hasTarget, Vector3 targetWorldPos)
+        {
+            localHolding = isHolding;
+            localAimingTool = isAimingTool;
+            localCovered = isCovered;
+            localTwoHandedHold = twoHandedHold;
+            hasLocalTarget = hasTarget;
+            if (hasTarget)
+            {
+                localTargetWorld = targetWorldPos;
+            }
+        }
+
         private void Start()
         {
             if (headController != null) currentBodyYaw = headController.HeadYaw;
+            ConfigureNeckRadialMask();
             ApplyPose(0f, 0f, 0f, 0f, 0f);
             OrientWristDisplaysToEye(1f);
             wristDisplaysInitialized = true;
+        }
+
+        private void ConfigureNeckRadialMask()
+        {
+            if (suitBodyRoot == null) return;
+
+            Transform cap = null;
+            foreach (Transform t in suitBodyRoot.GetComponentsInChildren<Transform>(true))
+            {
+                if (t.name == "NeckRadialBlurCap")
+                {
+                    cap = t;
+                    break;
+                }
+            }
+
+            if (cap == null) return;
+
+            // Cover the entire clipped torso + shoulder + oxygen harness opening (including stereo IPD offsets)
+            // with a pure-black radial gradient cap while leaving forearms, wrists, and wrist UI unobstructed.
+            cap.localPosition = new Vector3(0f, 2.45f, -0.25f);
+            cap.localRotation = Quaternion.Euler(90f, 0f, 0f);
+            cap.localScale = new Vector3(1.44f, 1.16f, 1f);
+
+            var mr = cap.GetComponent<MeshRenderer>();
+            if (mr != null)
+            {
+                mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                if (mr.sharedMaterial != null && mr.sharedMaterial.HasProperty("_Cull"))
+                {
+                    mr.sharedMaterial.SetFloat("_Cull", 0f);
+                }
+            }
         }
 
         public void SyncBodyYawToHead()
@@ -104,8 +163,28 @@ namespace Spacewalk
             rightLookBlend = Mathf.Lerp(rightLookBlend, rightTarget, k);
 
             // Smoothly damp wrist roll so the skinned right-hand cuff never snaps or shears
-            float targetTwist = Mathf.Clamp(headRoll * 0.35f, -16f, 16f);
+            float twistGain = localAimingTool ? 0.55f : 0.35f;
+            float twistMax = localAimingTool ? 28f : 16f;
+            float targetTwist = Mathf.Clamp(headRoll * twistGain, -twistMax, twistMax);
             smoothedToolTwist = Mathf.Lerp(smoothedToolTwist, targetTwist, 1f - Mathf.Exp(-dt * 10f));
+
+            // Blend active reach poses when physically holding a swinging patch / bleed lever or twisting a tool
+            bool allowReach = !freezeBodyYaw && !localCovered;
+            float reachK = 1f - Mathf.Exp(-dt * 7.5f);
+            holdReachBlend = Mathf.Lerp(holdReachBlend, (allowReach && localHolding) ? 1f : 0f, reachK);
+            toolReachBlend = Mathf.Lerp(toolReachBlend, (allowReach && localAimingTool && !localHolding) ? 1f : 0f, reachK);
+            coverBlend = Mathf.Lerp(coverBlend, (!freezeBodyYaw && localCovered) ? 1f : 0f, reachK);
+
+            Vector2 wantAim = Vector2.zero;
+            if (hasLocalTarget && suitBodyRoot != null)
+            {
+                Vector3 localTgt = suitBodyRoot.InverseTransformPoint(localTargetWorld);
+                float fwd = Mathf.Max(0.25f, localTgt.z);
+                float aimYaw = Mathf.Clamp(Mathf.Atan2(localTgt.x, fwd) * Mathf.Rad2Deg, -34f, 34f);
+                float aimPitch = Mathf.Clamp(Mathf.Atan2(localTgt.y + 0.35f, fwd) * Mathf.Rad2Deg, -24f, 26f);
+                wantAim = new Vector2(aimYaw, aimPitch);
+            }
+            smoothedAimAngles = Vector2.Lerp(smoothedAimAngles, wantAim, 1f - Mathf.Exp(-dt * 9f));
 
             // Reduce arm sway while actively selecting buttons on the left-hand plane
             float leftSwayScale = freezeBodyYaw ? 0.12f : 1f;
@@ -116,36 +195,61 @@ namespace Spacewalk
 
         private void ApplyPose(float sway, float swayB, float toolTwist, float lLift, float rLift)
         {
+            float holdVis = holdReachBlend * (1f - lLift * 0.85f);
+            float twoHandL = holdVis * (localTwoHandedHold ? 0.72f : 0.25f);
+            float rightReach = Mathf.Clamp01(holdReachBlend + toolReachBlend * 0.75f);
+            float aimYaw = smoothedAimAngles.x;
+            float aimPitch = smoothedAimAngles.y;
+
             if (shoulderL != null)
             {
-                shoulderL.localRotation = Quaternion.Euler(
-                    baseShoulderLEuler + new Vector3(sway * 1.1f - lLift * 14f, lLift * 8f, swayB * 0.8f));
+                Vector3 idleL = baseShoulderLEuler + new Vector3(sway * 1.1f - lLift * 14f, lLift * 8f, swayB * 0.8f);
+                Vector3 reachL = new Vector3(-72f - aimPitch * 0.55f + sway * 1.4f, 22f + aimYaw * 0.55f, -10f + swayB * 1.0f);
+                Vector3 coverL = new Vector3(-62f, 32f, -16f);
+                Vector3 finalL = Vector3.Lerp(idleL, reachL, twoHandL);
+                finalL = Vector3.Lerp(finalL, coverL, coverBlend);
+                shoulderL.localRotation = Quaternion.Euler(finalL);
             }
             if (elbowL != null)
             {
-                elbowL.localRotation = Quaternion.Euler(
-                    baseElbowLEuler + new Vector3(-lLift * 15f, -lLift * 5f, sway * 0.9f));
+                Vector3 idleEL = baseElbowLEuler + new Vector3(-lLift * 15f, -lLift * 5f, sway * 0.9f);
+                Vector3 reachEL = new Vector3(-20f + swayB * 1.6f, 10f, sway * 1.2f);
+                Vector3 coverEL = new Vector3(-54f, 14f, 0f);
+                Vector3 finalEL = Vector3.Lerp(idleEL, reachEL, twoHandL);
+                finalEL = Vector3.Lerp(finalEL, coverEL, coverBlend);
+                elbowL.localRotation = Quaternion.Euler(finalEL);
             }
             if (wristL != null)
             {
-                wristL.localRotation = Quaternion.Euler(
-                    baseWristLEuler + new Vector3(lLift * 8f, 0f, swayB * 1.0f));
+                Vector3 idleWL = baseWristLEuler + new Vector3(lLift * 8f, 0f, swayB * 1.0f);
+                Vector3 reachWL = new Vector3(14f, 4f, swayB * 2.2f);
+                wristL.localRotation = Quaternion.Euler(Vector3.Lerp(idleWL, reachWL, twoHandL));
             }
 
             if (shoulderR != null)
             {
-                shoulderR.localRotation = Quaternion.Euler(
-                    baseShoulderREuler + new Vector3(swayB * 1.0f - rLift * 12f, -rLift * 5f, -sway * 0.7f));
+                Vector3 idleR = baseShoulderREuler + new Vector3(swayB * 1.0f - rLift * 12f, -rLift * 5f, -sway * 0.7f);
+                float rPitch = holdReachBlend >= toolReachBlend ? (-78f - aimPitch * 0.70f) : (-68f - aimPitch * 0.50f);
+                Vector3 reachR = new Vector3(rPitch + swayB * 1.4f, -18f + aimYaw * 0.75f, 12f - sway * 1.0f);
+                Vector3 coverR = new Vector3(-62f, -32f, 16f);
+                Vector3 finalR = Vector3.Lerp(idleR, reachR, rightReach);
+                finalR = Vector3.Lerp(finalR, coverR, coverBlend);
+                shoulderR.localRotation = Quaternion.Euler(finalR);
             }
             if (elbowR != null)
             {
-                elbowR.localRotation = Quaternion.Euler(
-                    baseElbowREuler + new Vector3(-rLift * 12f, rLift * 4f, -swayB * 0.8f - toolTwist * 0.35f));
+                Vector3 idleER = baseElbowREuler + new Vector3(-rLift * 12f, rLift * 4f, -swayB * 0.8f - toolTwist * 0.35f);
+                Vector3 reachER = new Vector3(-18f + sway * 1.6f, -8f, -swayB * 1.2f - toolTwist * 0.55f);
+                Vector3 coverER = new Vector3(-54f, -14f, 0f);
+                Vector3 finalER = Vector3.Lerp(idleER, reachER, rightReach);
+                finalER = Vector3.Lerp(finalER, coverER, coverBlend);
+                elbowR.localRotation = Quaternion.Euler(finalER);
             }
             if (wristR != null)
             {
-                wristR.localRotation = Quaternion.Euler(
-                    baseWristREuler + new Vector3(rLift * 6f, 0f, -toolTwist * 0.65f));
+                Vector3 idleWR = baseWristREuler + new Vector3(rLift * 6f, 0f, -toolTwist * 0.65f);
+                Vector3 reachWR = new Vector3(14f, -4f, -toolTwist * 0.85f + sway * 2.0f * holdReachBlend);
+                wristR.localRotation = Quaternion.Euler(Vector3.Lerp(idleWR, reachWR, rightReach));
             }
         }
 
@@ -179,6 +283,17 @@ namespace Spacewalk
             float heightOff = isLeftHandPlane ? wristDisplayHeightOffset + 0.020f : wristDisplayHeightOffset + 0.048f;
             float eyeOff = isLeftHandPlane ? wristTowardEyeOffset + 0.025f : wristTowardEyeOffset + 0.032f;
             Vector3 targetPos = cuffPos + upAxis * heightOff + toEye * eyeOff;
+
+            // Keep the right-wrist telemetry display tucked comfortably to the lower-right while reaching out to hold/twist a part
+            if (!isLeftHandPlane)
+            {
+                float reachTuck = Mathf.Clamp01(holdReachBlend + toolReachBlend * 0.75f);
+                if (reachTuck > 0.005f)
+                {
+                    Vector3 bodyRight = suitBodyRoot != null ? suitBodyRoot.right : Vector3.right;
+                    targetPos += bodyRight * (0.15f * reachTuck) - upAxis * (0.12f * reachTuck);
+                }
+            }
 
             displayPivot.position = blend >= 0.99f ? targetPos : Vector3.Lerp(displayPivot.position, targetPos, blend);
 
