@@ -2331,12 +2331,11 @@ namespace Spacewalk.Editor
             intro.appIconTexture = LoadTex("T_IntroAppIcon.png");
             intro.ouluLogoTexture = LoadTex("T_IntroOuluLogo.png");
             intro.cardboardIconTexture = LoadTex("T_IntroCardboardIcon.png");
-            intro.enterClickClip = LoadAndConfigureSfxClip("Assets/Spacewalk/Resources/Audio/sfx_ui_enter_click.wav");
-            intro.enterClickVolume = 0.45f;
             intro.targetSceneName = "SpacewalkEVA";
             intro.fadeInDuration = 1.0f;
             intro.fadeOutDuration = 1.0f;
             intro.gameFadeInDuration = 5.0f;
+            intro.autoContinueDelay = 15.0f;
 
             GameObject esGo = new GameObject("EventSystem");
             esGo.AddComponent<EventSystem>();

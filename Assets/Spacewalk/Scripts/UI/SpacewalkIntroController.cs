@@ -10,7 +10,8 @@ namespace Spacewalk
     /// Minimalist pure-black VR title/intro scene shown before entering SpacewalkEVA.
     /// Displays the Spacewalk title with app icon, three horizontally spaced credits
     /// (University of Oulu, Created by Vladislav Ekushev, FrugalVR), and a pill-shaped
-    /// accent "Enter" gaze button with 1s fade-in/out and 5s fade-in into the game.
+    /// accent "Enter" gaze button with 1s fade-in/out, 5s fade-in into the game,
+    /// smooth lazy-follow into the player's view, and automatic continuation after 15s.
     /// </summary>
     public class SpacewalkIntroController : MonoBehaviour
     {
@@ -23,34 +24,40 @@ namespace Spacewalk
         public Texture2D appIconTexture;
         public Texture2D ouluLogoTexture;
         public Texture2D cardboardIconTexture;
-        public AudioClip enterClickClip;
-        [Range(0f, 1f)] public float enterClickVolume = 0.45f;
 
         [Header("Transition")]
         public string targetSceneName = "SpacewalkEVA";
         public float fadeInDuration = 1.0f;
         public float fadeOutDuration = 1.0f;
         public float gameFadeInDuration = 5.0f;
+        public float autoContinueDelay = 15.0f;
+
+        [Header("View Follow")]
+        public float recenterStartAngleDeg = 32f;
+        public float recenterStopAngleDeg = 8f;
+        public float followSmoothSpeed = 1.8f;
+        public float maxFollowPitchDeg = 80f;
 
         private const float CanvasWidth = 1000f;
         private const float CanvasHeight = 560f;
         private const float WorldDistance = 2.00f;
         private const float WorldScale = 0.00165f;
-        private const float RecenterAngleDeg = 65f;
 
         private Canvas introCanvas;
         private Canvas reticleCanvas;
         private VRGazeButton enterButton;
-        private AudioSource uiAudioSource;
         private Image reticleCenterDot;
         private Image reticleProgressRing;
         private Image fadeOverlayImg;
         private Material alwaysOnTopUiMat;
         private readonly List<Sprite> runtimeSprites = new List<Sprite>();
 
-        private Vector3 panelForward = Vector3.forward;
+        private Vector3 panelDirection = Vector3.forward;
         private float fadeAlpha = 1f;
         private bool isTransitioning;
+        private bool isRecentering;
+        private bool introReady;
+        private float autoContinueElapsed;
 
         private void Awake()
         {
@@ -59,15 +66,6 @@ namespace Spacewalk
             {
                 alwaysOnTopUiMat = new Material(overlayShader);
                 alwaysOnTopUiMat.SetFloat("_AlphaOnly", 0f);
-            }
-
-            uiAudioSource = gameObject.AddComponent<AudioSource>();
-            uiAudioSource.spatialBlend = 0f;
-            uiAudioSource.playOnAwake = false;
-            uiAudioSource.loop = false;
-            if (enterClickClip == null)
-            {
-                enterClickClip = Resources.Load<AudioClip>("Audio/sfx_ui_enter_click");
             }
 
             BuildIntroCanvas();
@@ -133,9 +131,18 @@ namespace Spacewalk
                 reticleProgressRing.enabled = !isTransitioning && clamped > 0.005f;
             }
 
-            if (!isTransitioning && !hoveringBtn)
+            if (!isTransitioning)
             {
-                MaintainComfortableForwardAnchor();
+                UpdatePanelFollow(hoveringBtn);
+
+                if (introReady && autoContinueDelay > 0f)
+                {
+                    autoContinueElapsed += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+                    if (autoContinueElapsed >= autoContinueDelay)
+                    {
+                        BeginTransition();
+                    }
+                }
             }
         }
 
@@ -159,6 +166,8 @@ namespace Spacewalk
             }
 
             ApplyFadeAlpha(0f);
+            introReady = true;
+            autoContinueElapsed = 0f;
             if (enterButton != null && !isTransitioning)
             {
                 enterButton.SetInteractable(true);
@@ -167,13 +176,14 @@ namespace Spacewalk
 
         private void OnEnterClicked()
         {
+            BeginTransition();
+        }
+
+        private void BeginTransition()
+        {
             if (isTransitioning) return;
             isTransitioning = true;
-
-            if (enterClickClip != null && uiAudioSource != null)
-            {
-                uiAudioSource.PlayOneShot(enterClickClip, Mathf.Clamp01(enterClickVolume));
-            }
+            isRecentering = false;
 
             if (enterButton != null)
             {
@@ -246,39 +256,96 @@ namespace Spacewalk
 
             Transform head = headController != null ? headController.HeadTransform : (Camera.main != null ? Camera.main.transform : null);
             Vector3 origin = head != null ? head.position : Vector3.zero;
-            Vector3 flatFwd = head != null ? Vector3.ProjectOnPlane(head.forward, Vector3.up) : Vector3.forward;
-            if (flatFwd.sqrMagnitude < 0.001f) flatFwd = Vector3.forward;
-            flatFwd.Normalize();
+            Vector3 targetDir = GetComfortableViewDirection(head);
 
             if (immediate)
             {
-                panelForward = flatFwd;
+                panelDirection = targetDir;
+                isRecentering = false;
             }
             else
             {
-                float k = 1f - Mathf.Exp(-Time.unscaledDeltaTime * 4.5f);
-                panelForward = Vector3.Slerp(panelForward, flatFwd, k).normalized;
+                float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+                float k = 1f - Mathf.Exp(-dt * Mathf.Max(0.1f, followSmoothSpeed));
+
+                // Avoid ambiguous 180-degree Slerp flip by nudging horizontally around the player.
+                if (Vector3.Dot(panelDirection, targetDir) < -0.995f)
+                {
+                    Vector3 side = Vector3.Cross(Vector3.up, panelDirection);
+                    if (side.sqrMagnitude < 0.0001f) side = Vector3.right;
+                    panelDirection = (panelDirection + side.normalized * 0.05f).normalized;
+                }
+
+                panelDirection = Vector3.Slerp(panelDirection, targetDir, k).normalized;
             }
 
-            introCanvas.transform.position = origin + panelForward * WorldDistance;
-            introCanvas.transform.rotation = Quaternion.LookRotation(panelForward, Vector3.up);
-            introCanvas.transform.localScale = Vector3.one * WorldScale;
+            ApplyPanelTransform(origin);
         }
 
-        private void MaintainComfortableForwardAnchor()
+        private void UpdatePanelFollow(bool hoveringBtn)
         {
             if (introCanvas == null) return;
             Transform head = headController != null ? headController.HeadTransform : (Camera.main != null ? Camera.main.transform : null);
             if (head == null) return;
 
-            Vector3 flatFwd = Vector3.ProjectOnPlane(head.forward, Vector3.up);
-            if (flatFwd.sqrMagnitude < 0.001f) return;
-            flatFwd.Normalize();
+            // Keep the panel completely steady while the player is aiming/dwelling on the Enter button.
+            if (hoveringBtn)
+            {
+                isRecentering = false;
+                ApplyPanelTransform(head.position);
+                return;
+            }
 
-            if (Vector3.Angle(panelForward, flatFwd) > RecenterAngleDeg)
+            Vector3 targetDir = GetComfortableViewDirection(head);
+            float angle = Vector3.Angle(panelDirection, targetDir);
+
+            if (!isRecentering && angle > recenterStartAngleDeg)
+            {
+                isRecentering = true;
+            }
+
+            if (isRecentering)
             {
                 PositionCanvasInFrontOfPlayer(immediate: false);
+                if (Vector3.Angle(panelDirection, targetDir) <= recenterStopAngleDeg)
+                {
+                    isRecentering = false;
+                }
             }
+            else
+            {
+                ApplyPanelTransform(head.position);
+            }
+        }
+
+        private Vector3 GetComfortableViewDirection(Transform head)
+        {
+            if (head == null) return Vector3.forward;
+
+            Vector3 fwd = head.forward;
+            if (fwd.sqrMagnitude < 0.0001f) return Vector3.forward;
+            fwd.Normalize();
+
+            Vector3 flatFwd = new Vector3(fwd.x, 0f, fwd.z);
+            if (flatFwd.sqrMagnitude < 0.0001f)
+            {
+                flatFwd = Vector3.ProjectOnPlane(fwd.y >= 0f ? -head.up : head.up, Vector3.up);
+                if (flatFwd.sqrMagnitude < 0.0001f) flatFwd = Vector3.forward;
+            }
+            flatFwd.Normalize();
+
+            float pitchDeg = Mathf.Asin(Mathf.Clamp(fwd.y, -1f, 1f)) * Mathf.Rad2Deg;
+            float maxPitch = Mathf.Clamp(maxFollowPitchDeg, 0f, 85f);
+            float clampedPitchRad = Mathf.Clamp(pitchDeg, -maxPitch, maxPitch) * Mathf.Deg2Rad;
+
+            return (flatFwd * Mathf.Cos(clampedPitchRad) + Vector3.up * Mathf.Sin(clampedPitchRad)).normalized;
+        }
+
+        private void ApplyPanelTransform(Vector3 origin)
+        {
+            introCanvas.transform.position = origin + panelDirection * WorldDistance;
+            introCanvas.transform.rotation = Quaternion.LookRotation(panelDirection, Vector3.up);
+            introCanvas.transform.localScale = Vector3.one * WorldScale;
         }
 
         private void BuildIntroCanvas()

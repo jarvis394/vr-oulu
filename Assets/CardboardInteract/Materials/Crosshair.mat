@@ -62,7 +62,7 @@ Material:
     m_Ints: []
     m_Floats:
     - _BumpScale: 1
-    - _Cutoff: 0.87518156
+    - _Cutoff: 0.6248698
     - _DetailNormalMapScale: 1
     - _DstBlend: 0
     - _GlossMapScale: 1
