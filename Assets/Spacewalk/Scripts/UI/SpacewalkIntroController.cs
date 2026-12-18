@@ -36,7 +36,7 @@ namespace Spacewalk
         public float recenterStartAngleDeg = 32f;
         public float recenterStopAngleDeg = 8f;
         public float followSmoothSpeed = 1.8f;
-        public float maxFollowPitchDeg = 80f;
+        public float maxFollowPitchDeg = 60f;
 
         private const float CanvasWidth = 1000f;
         private const float CanvasHeight = 560f;
