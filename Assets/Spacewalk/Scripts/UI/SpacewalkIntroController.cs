@@ -209,10 +209,11 @@ namespace Spacewalk
             }
 
             ApplyFadeAlpha(1f);
-            // Render one full frame of pure black before starting scene load.
+            // Render one full frame of pure black before recentering and starting scene load.
             yield return null;
 
-            SpacewalkGameManager.RequestEntryFadeIn(gameFadeInDuration);
+            xrSwitcher?.RecenterView();
+            SpacewalkGameManager.RequestEntryFadeIn(gameFadeInDuration, recenterView: true);
 
             AsyncOperation loadOp = null;
             if (!string.IsNullOrEmpty(targetSceneName) && Application.CanStreamedLevelBeLoaded(targetSceneName))

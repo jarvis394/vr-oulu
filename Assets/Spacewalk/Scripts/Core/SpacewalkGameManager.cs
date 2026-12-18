@@ -82,10 +82,12 @@ namespace Spacewalk
         public float entryFadeInDuration = 5.0f;
 
         private static float? pendingEntryFadeInDuration;
+        private static bool pendingEntryRecenter;
 
-        public static void RequestEntryFadeIn(float durationSeconds)
+        public static void RequestEntryFadeIn(float durationSeconds, bool recenterView = false)
         {
             pendingEntryFadeInDuration = Mathf.Max(0f, durationSeconds);
+            pendingEntryRecenter = recenterView;
         }
 
         private float netSendTimer;
@@ -189,16 +191,22 @@ namespace Spacewalk
             lanNetwork?.StartDiscovery();
 
             float initialFadeDur = pendingEntryFadeInDuration ?? entryFadeInDuration;
+            bool shouldRecenterOnEntry = pendingEntryRecenter;
             pendingEntryFadeInDuration = null;
+            pendingEntryRecenter = false;
             if (initialFadeDur > 0.01f)
             {
                 lobbyFadeAlpha = 1f;
                 visorHUD?.UpdateLobbyReticleAndFade(false, 0f, 1f);
                 if (transitionCoroutine != null) StopCoroutine(transitionCoroutine);
-                transitionCoroutine = StartCoroutine(EntryFadeInRoutine(initialFadeDur));
+                transitionCoroutine = StartCoroutine(EntryFadeInRoutine(initialFadeDur, shouldRecenterOnEntry));
             }
             else
             {
+                if (shouldRecenterOnEntry)
+                {
+                    xrSwitcher?.RecenterView();
+                }
                 lobbyFadeAlpha = 0f;
                 visorHUD?.UpdateLobbyReticleAndFade(false, 0f, 0f);
             }
@@ -389,12 +397,17 @@ namespace Spacewalk
             transitionCoroutine = null;
         }
 
-        private IEnumerator EntryFadeInRoutine(float durationSeconds)
+        private IEnumerator EntryFadeInRoutine(float durationSeconds, bool recenterView)
         {
             // Keep screen opaque black for 2 frames while scene meshes and 8K textures upload.
             lobbyFadeAlpha = 1f;
             yield return null;
             yield return null;
+
+            if (recenterView)
+            {
+                xrSwitcher?.RecenterView();
+            }
 
             float dur = Mathf.Max(0.01f, durationSeconds);
             float t = 0f;
