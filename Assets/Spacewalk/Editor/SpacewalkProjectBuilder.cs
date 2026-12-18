@@ -182,6 +182,44 @@ namespace Spacewalk.Editor
             Debug.Log("[Spacewalk] Built intro scene and updated Build Settings: " + IntroScenePath);
         }
 
+        public static void BuildAndroidApkBatch()
+        {
+            var scenes = new List<string>();
+            foreach (var s in EditorBuildSettings.scenes)
+            {
+                if (s != null && s.enabled && !string.IsNullOrEmpty(s.path))
+                {
+                    scenes.Add(s.path);
+                }
+            }
+
+            if (scenes.Count == 0)
+            {
+                Debug.LogError("[Spacewalk] No enabled scenes in EditorBuildSettings.");
+                EditorApplication.Exit(1);
+                return;
+            }
+
+            string outputPath = Path.GetFullPath("Spacewalk.apk");
+            var options = new BuildPlayerOptions
+            {
+                scenes = scenes.ToArray(),
+                locationPathName = outputPath,
+                target = BuildTarget.Android,
+                options = BuildOptions.None
+            };
+
+            BuildReport report = BuildPipeline.BuildPlayer(options);
+            BuildSummary summary = report.summary;
+            Debug.Log($"[Spacewalk] Android APK build finished: {summary.result}, size={summary.totalSize} bytes, time={summary.totalTime}");
+
+            if (summary.result != BuildResult.Succeeded)
+            {
+                Debug.LogError($"[Spacewalk] Android APK build failed with {summary.totalErrors} error(s).");
+                EditorApplication.Exit(1);
+            }
+        }
+
         private static bool BuildEverythingInternal(bool showDialog)
         {
             EnsureFolders();
