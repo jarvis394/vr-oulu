@@ -14,7 +14,6 @@ Shader "Spacewalk/SpaceSkybox"
         _SunColor ("Sun Color", Color) = (1.0, 0.96, 0.88, 1)
         _SunSize ("Sun Disc Radius (Deg)", Range(0.2, 4.0)) = 1.05
         _SunIntensity ("Sun Brightness", Range(0.0, 4.0)) = 1.35
-        _SunSpikeStrength ("Visor Sunburst Spikes", Range(0.0, 1.5)) = 0.45
 
         [Header(3D Lit Moon)]
         _MoonTex ("Moon Surface Albedo (8K)", 2D) = "gray" {}
@@ -51,6 +50,7 @@ Shader "Spacewalk/SpaceSkybox"
             {
                 float4 positionHCS : SV_POSITION;
                 float3 viewDirWS   : TEXCOORD0;
+                float3 starDir : TEXCOORD1;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
@@ -67,7 +67,6 @@ Shader "Spacewalk/SpaceSkybox"
                 half4 _SunColor;
                 float _SunSize;
                 half _SunIntensity;
-                half _SunSpikeStrength;
                 float4 _MoonDirection;
                 float _MoonSize;
                 half _MoonBrightness;
@@ -98,6 +97,7 @@ Shader "Spacewalk/SpaceSkybox"
 
                 OUT.positionHCS = TransformObjectToHClip(IN.positionOS.xyz);
                 OUT.viewDirWS = IN.positionOS.xyz;
+                OUT.starDir = RotateX(RotateY(IN.positionOS.xyz, _Rotation), _MilkyWayTilt);
                 return OUT;
             }
 
@@ -108,7 +108,7 @@ Shader "Spacewalk/SpaceSkybox"
                 float3 dir = normalize(IN.viewDirWS);
 
                 // 1. Crisp 8K Equirectangular Starfield & Milky Way (seam-free mip derivatives)
-                float3 starDir = RotateX(RotateY(dir, _Rotation), _MilkyWayTilt);
+                float3 starDir = normalize(IN.starDir);
                 float u = atan2(starDir.x, starDir.z) * (0.5 / PI) + 0.5;
                 float uWrap = frac(u + 0.5);
                 float v = asin(clamp(starDir.y, -1.0, 1.0)) / PI + 0.5;
@@ -178,33 +178,20 @@ Shader "Spacewalk/SpaceSkybox"
                     sky = lerp(sky, sunlitMoon + earthshine, (half)moonMask);
                 }
 
-                // 3. Blazing Orbital Sun + Corona + Subtle Helmet Visor Sunburst
-                float cosSun = dot(dir, sunDir);
-                float sunAngle = acos(clamp(cosSun, -1.0, 1.0));
-                float sunRad = radians(max(0.1, _SunSize));
+                // Chord distance approximates angular distance near the sun.
+                float radius = radians(max(0.1, _SunSize));
+                float distanceToSun = length(dir - sunDir) / radius;
+                float disc = 1.0 - smoothstep(0.88, 1.06, distanceToSun);
+                float glow = rcp(1.0 + 0.04 * distanceToSun * distanceToSun);
+                sky += _SunColor.rgb * _SunIntensity * (half)(5.0 * disc + glow * (0.6 + 1.6 * glow));
 
-                // Solar disc with limb darkening
-                float rNorm = saturate(sunAngle / sunRad);
-                float limbDark = sqrt(max(0.0, 1.0 - rNorm * rNorm));
-                float sunDisc = smoothstep(sunRad * 1.06, sunRad * 0.88, sunAngle);
-                half3 discCol = lerp(half3(1.0, 0.84, 0.58), half3(1.0, 0.99, 0.96), (half)limbDark) * (half)(sunDisc * 5.0);
-
-                // Inner corona + wide optical bloom glare
-                float innerCorona = exp(-sunAngle / (sunRad * 2.4)) * 1.9;
-                float midGlow = exp(-sunAngle / (sunRad * 9.0)) * 0.42;
-                float wideGlare = pow(max(saturate(cosSun), 1e-4), 18.0) * 0.14;
-
-                // Subtle 6-point optical diffraction spikes
-                float3 sunRef = abs(sunDir.y) > 0.95 ? float3(1.0, 0.0, 0.0) : float3(0.0, 1.0, 0.0);
-                float3 sunRight = normalize(cross(sunRef, sunDir));
-                float3 sunUp = normalize(cross(sunDir, sunRight));
-                float3 perp = dir - sunDir * cosSun;
-                float spikeAngle = atan2(dot(perp, sunUp), dot(perp, sunRight));
-                float spikes = pow(max(abs(cos(spikeAngle * 3.0)), 1e-4), 32.0) * exp(-sunAngle / (sunRad * 7.5)) * _SunSpikeStrength;
-
-                half3 sunTotal = (discCol + _SunColor.rgb * (half)(innerCorona + midGlow + wideGlare + spikes)) * _SunIntensity;
-                sky += sunTotal;
-
+                // Wide forward scatter around the local sunrise. The station is
+                // 408 km up, with nadir on -Y and the tangent ray at y = -.342.
+                float aboveLimb = max(0, dir.y + .342);
+                float dawn = exp2(-65 * (sunDir.y + .342) * (sunDir.y + .342));
+                float glowAngle = saturate(dot(dir, sunDir));
+                float scatter = dawn * pow(glowAngle, 7) * exp2(-9 * aboveLimb);
+                sky += half3(.16,.42,.90) * scatter;
                 return half4(sky, 1.0);
             }
             ENDHLSL

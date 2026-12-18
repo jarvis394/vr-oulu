@@ -38,6 +38,9 @@ namespace Spacewalk
 
         // Left Hand Plane (Oculus Control Plane)
         private Image debrisCardBg;
+        private GameObject orbitCard;
+        private OrbitControls orbitControls;
+        private PixelLabel orbitTitle, orbitSkipLabel;
         private Image debrisIconImg;
         private PixelLabel debrisTitleLabel;
         private PixelLabel debrisSubLabel;
@@ -175,6 +178,9 @@ namespace Spacewalk
 
         private void RefreshStaticLocalizedLabels()
         {
+            orbitTitle?.SetText(SpacewalkLocalization.T("Orbit speed", "Kiertonopeus"));
+            orbitSkipLabel?.SetText(SpacewalkLocalization.T("Skip 12h", "Ohita 12h"));
+            orbitControls?.Sync();
             teleportBtnTitle?.SetText(SpacewalkLocalization.T("Teleport", "Pikasiirtymä"));
             teleportBtnSub?.SetText(SpacewalkLocalization.T("Open stations", "Avaa asemat"));
             exitBtnTitle?.SetText(SpacewalkLocalization.T("Exit", "Poistu"));
@@ -227,8 +233,13 @@ namespace Spacewalk
             }
         }
 
-        public void SetHudVisible(bool visible)
+        public void SetHudVisible(bool visible, SpacewalkGameManager freeRoamManager = null)
         {
+            bool showOrbit = visible && freeRoamManager != null;
+            if (showOrbit && orbitCard == null) BuildWristOrbitControls(freeRoamManager);
+            if (showOrbit) orbitControls.Sync();
+            if (orbitCard != null) orbitCard.SetActive(showOrbit);
+            if (debrisCardBg != null) debrisCardBg.gameObject.SetActive(!showOrbit);
             hudVisible = visible;
             if (leftHandCanvas != null) leftHandCanvas.gameObject.SetActive(visible);
             if (rightWristCanvas != null) rightWristCanvas.gameObject.SetActive(visible);
@@ -415,8 +426,16 @@ namespace Spacewalk
 
             if (toastTimer > 0f) toastTimer -= Time.deltaTime;
 
-            // --- LEFT HAND PLANE: Debris Alert Card ---
-            if (debrisCardBg != null && debrisTitleLabel != null && debrisSubLabel != null)
+            // Keep temporary notifications readable, then restore the free-roam controls.
+            bool showOrbit = freelook && orbitCard != null && toastTimer <= 0f;
+            if (orbitCard != null && orbitCard.activeSelf != showOrbit)
+            {
+                orbitCard.SetActive(showOrbit);
+                debrisCardBg.gameObject.SetActive(!showOrbit);
+            }
+            if (showOrbit)
+                orbitControls.Tick(Time.unscaledDeltaTime);
+            else if (debrisCardBg != null && debrisTitleLabel != null && debrisSubLabel != null)
             {
                 if (debrisWarn)
                 {
@@ -442,13 +461,9 @@ namespace Spacewalk
                 {
                     debrisCardBg.color = PixelFontFactory.OculusTileIdle;
                     if (debrisIconImg != null) debrisIconImg.color = ColOk;
-                    debrisTitleLabel.SetText(freelook
-                        ? SpacewalkLocalization.T("Free Roam", "Vapaa lento")
-                        : SpacewalkLocalization.T("Debris Clear", "Reitti selvä"));
+                    debrisTitleLabel.SetText(SpacewalkLocalization.T("Debris Clear", "Reitti selvä"));
                     debrisTitleLabel.SetColor(ColWhite);
-                    string roleTask = freelook
-                        ? SpacewalkLocalization.T("Select Teleport to move", "Valitse Pikasiirtymä liikkuaksesi")
-                        : $"{SpacewalkLocalization.RoleName(localRole)}   {SpacewalkLocalization.TranslateRuntimeText(taskTitle)}";
+                    string roleTask = $"{SpacewalkLocalization.RoleName(localRole)}   {SpacewalkLocalization.TranslateRuntimeText(taskTitle)}";
                     debrisSubLabel.SetText(roleTask);
                     debrisSubLabel.SetColor(PixelFontFactory.OculusTextSubtle);
                 }
@@ -653,6 +668,27 @@ namespace Spacewalk
             // Created last so fade-to-black cleanly covers the entire viewport including the reticle
             comfortFadeImg = CreateOverlayImage(go.transform, "ComfortFade", Color.clear);
             comfortFadeImg.enabled = false;
+        }
+
+        private void BuildWristOrbitControls(SpacewalkGameManager manager)
+        {
+            orbitCard = CreateTileBox(leftHandMainView.transform, "WristOrbitControls",
+                new Vector2(20f, -20f), new Vector2(460f, 110f), PixelFontFactory.LobbyPanelBg).gameObject;
+            var bar = orbitCard.transform;
+            orbitTitle = CreateLabel(bar, "OrbitLabel", SpacewalkLocalization.T("Orbit speed", "Kiertonopeus"),
+                new Vector2(14f, -2f), new Vector2(198f, 40f), 20, PixelFontFactory.OculusTextSubtle, TextAnchor.MiddleLeft, true, false);
+            var speedLabel = CreateLabel(bar, "OrbitSpeed", "",
+                new Vector2(212f, -2f), new Vector2(234f, 40f), 26, ColCyan, TextAnchor.MiddleRight, true, false);
+
+            orbitControls = new OrbitControls(manager, speedLabel, (index, name, label, click) =>
+            {
+                bool skip = index == 3;
+                var button = CreateOculusHandButton(bar, name, label, null, OculusIconKind.None,
+                    new Vector2(10f + index * 102f, -44f), new Vector2(skip ? 134f : 82f, 56f),
+                    click, out _, true);
+                if (skip) orbitSkipLabel = button.transform.Find("Title").GetComponent<PixelLabel>();
+                return button;
+            });
         }
 
         private void BuildLeftHandControlPlane()

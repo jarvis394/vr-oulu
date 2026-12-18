@@ -31,6 +31,6 @@ Material:
     m_Floats: []
     m_Colors:
     - _CabinCenter: {r: 0, g: -80, b: 0, a: 0}
-    - _CabinForward: {r: 0, g: -0.8191521, b: 0.57357645, a: 0}
+    - _CabinForward: {r: 0, g: -0.39073116, b: 0.92050487, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

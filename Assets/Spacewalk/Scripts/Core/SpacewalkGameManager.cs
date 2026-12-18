@@ -44,9 +44,15 @@ namespace Spacewalk
 
         public float OrbitalTimeScale { get; private set; } = 1f;
 
-        private float pendingSkipEarthDeg;
-        private float pendingSkipCloudDeg;
-        private float pendingSkipSunDeg;
+        private static readonly int CloudDrift = Shader.PropertyToID("_SpacewalkCloudDrift");
+        private static readonly int AuroraActivity = Shader.PropertyToID("_SpacewalkAuroraActivity");
+        private const float OrbitSeconds = 92f * 60f;
+        private const float DaySeconds = 24f * 3600f;
+        private double orbitTime;
+        private float pendingOrbitDegrees, pendingSpinDegrees;
+        private Quaternion initialEarth, initialSun, initialClouds;
+        private Vector3 orbitAxis;
+        private bool orbitInitialized;
         private Light orbitalSunLightComp;
         private bool lobbyShadowsDisabledApplied;
 
@@ -429,6 +435,7 @@ namespace Spacewalk
         {
             CancelAutoTeleport();
             bool freelook = selectedMode == EVAGameMode.FreelookTour;
+            if (!freelook) SetOrbitalTimeScale(1f);
 
             // Ensure both players have complementary roles if they picked the same one in MP
             if (selectedMode == EVAGameMode.MissionLanHost && PartnerRole == localRole && PartnerRole != EVARole.None)
@@ -468,7 +475,7 @@ namespace Spacewalk
             if (freeRoamCardsRoot != null) freeRoamCardsRoot.SetActive(freelook);
             launcherUI?.HideAll();
             infoBoardUI?.HideBoard();
-            visorHUD?.SetHudVisible(true);
+            visorHUD?.SetHudVisible(true, freelook ? this : null);
 
             if (enterVr && xrSwitcher != null && !xrSwitcher.IsVrActive)
             {
@@ -512,9 +519,10 @@ namespace Spacewalk
         {
             if (Mathf.Approximately(hours, 0f)) return;
             EnsureOrbitalSunLight();
-            pendingSkipEarthDeg += hours * 15f;
-            pendingSkipCloudDeg += hours * 10f;
-            pendingSkipSunDeg += hours * 15f;
+            orbitTime += hours * 3600.0;
+            // Skip complete revolutions without spinning the view through every pass.
+            pendingOrbitDegrees += hours * 3600f % OrbitSeconds * (360f / OrbitSeconds);
+            pendingSpinDegrees += hours * 15f;
         }
 
         private void EnsureOrbitalSunLight()
@@ -563,6 +571,54 @@ namespace Spacewalk
             }
         }
 
+        private void AdvanceOrbit(float dt)
+        {
+            if (earthSphereRoot == null) return;
+            if (!orbitInitialized)
+            {
+                initialEarth = earthSphereRoot.rotation;
+                initialSun = orbitalSunLight != null ? orbitalSunLight.rotation : Quaternion.identity;
+                initialClouds = earthCloudsSphere != null ? earthCloudsSphere.localRotation : Quaternion.identity;
+
+                // In the station frame the orbit normal must be perpendicular to
+                // the local vertical. Its angle to geographic north sets inclination.
+                Vector3 pole = initialEarth * Vector3.up;
+                Vector3 north = Vector3.ProjectOnPlane(pole, Vector3.up).normalized;
+                Vector3 east = Vector3.Cross(Vector3.up, north);
+                float heading = Mathf.Clamp01(Mathf.Cos(51.6f * Mathf.Deg2Rad) / Vector3.Dot(north, pole));
+                orbitAxis = north * heading - east * Mathf.Sqrt(1f - heading * heading);
+                orbitInitialized = true;
+            }
+
+            orbitTime += dt * OrbitalTimeScale;
+            float remaining = Mathf.Exp(-dt * 6.5f);
+            pendingOrbitDegrees *= remaining;
+            pendingSpinDegrees *= remaining;
+            float orbitAngle = (float)(orbitTime % OrbitSeconds) * (360f / OrbitSeconds);
+            // The cloud deck drifts one revolution relative to Earth every 25 days.
+            float spin = (float)(orbitTime % DaySeconds) * (360f / DaySeconds);
+            float phase = Mathf.Repeat(orbitAngle - pendingOrbitDegrees, 360f);
+            float rotation = spin - pendingSpinDegrees;
+
+            // Both the planet and sunlight move through the same orbital frame.
+            // Earth also spins eastward under the station (east is +Z at longitude 0).
+            Quaternion frame = Quaternion.AngleAxis(phase, orbitAxis);
+            earthSphereRoot.rotation = frame * initialEarth * Quaternion.AngleAxis(-rotation, Vector3.up);
+            if (orbitalSunLight != null) orbitalSunLight.rotation = frame * initialSun;
+            if (earthCloudsSphere != null)
+            {
+                float drift = (float)(orbitTime % (25f * DaySeconds)) * (360f / (25f * DaySeconds))
+                    - pendingSpinDegrees / 25f;
+                earthCloudsSphere.localRotation = initialClouds * Quaternion.AngleAxis(drift, Vector3.up);
+                Shader.SetGlobalFloat(CloudDrift, drift / 360f);
+            }
+
+            // Brief activity on approach to each high-latitude pass. Local
+            // illumination and the viewing angle determine what is visible.
+            float pass = Mathf.Abs(Mathf.DeltaAngle(phase * 2f, 16f)) * .5f;
+            Shader.SetGlobalFloat(AuroraActivity, Mathf.SmoothStep(1f, 0f, pass / 1.6f));
+        }
+
         private void Update()
         {
             float dt = Mathf.Min(0.05f, Time.deltaTime);
@@ -572,35 +628,7 @@ namespace Spacewalk
             ApplyLobbyNoShadows();
             bool inLobby = spacecraftLobbyRoot != null && spacecraftLobbyRoot.activeInHierarchy;
             SyncMainLightShadowsForLobby(inLobby);
-            float orbitDt = dt * OrbitalTimeScale;
-            float skipBlend = 1f - Mathf.Exp(-dt * 6.5f);
-
-            float earthStep = orbitDt * 0.22f;
-            if (Mathf.Abs(pendingSkipEarthDeg) > 0.01f)
-            {
-                float s = pendingSkipEarthDeg * skipBlend;
-                pendingSkipEarthDeg -= s;
-                earthStep += s;
-            }
-            if (earthSphereRoot != null) earthSphereRoot.Rotate(Vector3.right, earthStep, Space.Self);
-
-            float cloudStep = orbitDt * 0.14f;
-            if (Mathf.Abs(pendingSkipCloudDeg) > 0.01f)
-            {
-                float s = pendingSkipCloudDeg * skipBlend;
-                pendingSkipCloudDeg -= s;
-                cloudStep += s;
-            }
-            if (earthCloudsSphere != null) earthCloudsSphere.Rotate(Vector3.up, cloudStep, Space.Self);
-
-            float sunStep = orbitDt * 0.18f;
-            if (Mathf.Abs(pendingSkipSunDeg) > 0.01f)
-            {
-                float s = pendingSkipSunDeg * skipBlend;
-                pendingSkipSunDeg -= s;
-                sunStep += s;
-            }
-            if (orbitalSunLight != null) orbitalSunLight.Rotate(Vector3.right, sunStep, Space.World);
+            AdvanceOrbit(dt);
 
             // Poll LAN discovery & multiplayer packets
             lanNetwork?.Poll();

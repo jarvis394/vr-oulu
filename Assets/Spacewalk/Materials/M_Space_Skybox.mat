@@ -42,7 +42,6 @@ Material:
     - _StarContrast: 1.25
     - _SunIntensity: 1.35
     - _SunSize: 1.05
-    - _SunSpikeStrength: 0.45
     m_Colors:
     - _MoonDirection: {r: -0.32, g: 0.3, b: 0.9, a: 0}
     - _SunColor: {r: 1, g: 0.96, b: 0.88, a: 1}

@@ -2,6 +2,8 @@ Shader "Spacewalk/EarthClouds"
 {
     Properties
     {
+        [NoScaleOffset] _DetailMap ("Ridges / Weather / Lights", 2D) = "gray" {}
+        [NoScaleOffset] _NightMap ("Ground illumination", 2D) = "black" {}
         _BaseMap ("Earth Clouds (RGBA)", 2D) = "black" {}
         _BaseColor ("Cloud Tint", Color) = (0.99, 0.995, 1.0, 0.94)
         _HorizonTint ("Horizon Haze Tint", Color) = (0.68, 0.88, 1.0, 1.0)
@@ -14,12 +16,12 @@ Shader "Spacewalk/EarthClouds"
     }
     SubShader
     {
-        Tags { "RenderType"="Transparent" "Queue"="Transparent" "RenderPipeline"="UniversalPipeline" }
+        Tags { "RenderType"="Transparent" "Queue"="Transparent-30" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
             Name "CloudsForward"
             Tags { "LightMode"="UniversalForward" }
-            Blend SrcAlpha OneMinusSrcAlpha
+            Blend One OneMinusSrcAlpha
             ZWrite Off
             Cull Back
 
@@ -45,13 +47,16 @@ Shader "Spacewalk/EarthClouds"
                 float2 uv          : TEXCOORD0;
                 float3 normalWS    : TEXCOORD1;
                 float3 viewDirWS   : TEXCOORD2;
-                float3 posOS       : TEXCOORD3;
+                float3 eastWS      : TEXCOORD3;
                 UNITY_VERTEX_OUTPUT_STEREO
             };
 
             TEXTURE2D(_BaseMap);
             SAMPLER(sampler_BaseMap);
 
+            TEXTURE2D(_NightMap); SAMPLER(sampler_NightMap);
+            float _SpacewalkCloudDrift;
+            TEXTURE2D(_DetailMap); SAMPLER(sampler_DetailMap);
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
                 half4 _BaseColor;
@@ -63,40 +68,6 @@ Shader "Spacewalk/EarthClouds"
                 half _LimbHazeStrength;
                 half _Ambient;
             CBUFFER_END
-
-            // Lightweight, seamless 3D value noise (zero UV seams or pole pinching on sphere)
-            float Hash31(float3 p)
-            {
-                p = frac(p * 0.1031);
-                p += dot(p, p.yzx + 33.33);
-                return frac((p.x + p.y) * p.z);
-            }
-
-            float Noise3D(float3 p)
-            {
-                float3 i = floor(p);
-                float3 f = frac(p);
-                f = f * f * (3.0 - 2.0 * f);
-
-                float n000 = Hash31(i + float3(0, 0, 0));
-                float n100 = Hash31(i + float3(1, 0, 0));
-                float n010 = Hash31(i + float3(0, 1, 0));
-                float n110 = Hash31(i + float3(1, 1, 0));
-                float n001 = Hash31(i + float3(0, 0, 1));
-                float n101 = Hash31(i + float3(1, 0, 1));
-                float n011 = Hash31(i + float3(0, 1, 1));
-                float n111 = Hash31(i + float3(1, 1, 1));
-
-                float nx00 = lerp(n000, n100, f.x);
-                float nx10 = lerp(n010, n110, f.x);
-                float nx01 = lerp(n001, n101, f.x);
-                float nx11 = lerp(n011, n111, f.x);
-
-                float nxy0 = lerp(nx00, nx10, f.y);
-                float nxy1 = lerp(nx01, nx11, f.y);
-
-                return lerp(nxy0, nxy1, f.z);
-            }
 
             Varyings vert(Attributes IN)
             {
@@ -113,7 +84,8 @@ Shader "Spacewalk/EarthClouds"
                 OUT.uv.x = 1.0 - OUT.uv.x;
                 OUT.normalWS = TransformObjectToWorldNormal(IN.normalOS);
                 OUT.viewDirWS = GetWorldSpaceNormalizeViewDir(posInputs.positionWS);
-                OUT.posOS = IN.positionOS.xyz;
+                float longitude = (OUT.uv.x - .5) * TWO_PI;
+                OUT.eastWS = TransformObjectToWorldDir(float3(-sin(longitude), 0, cos(longitude)));
                 return OUT;
             }
 
@@ -124,18 +96,14 @@ Shader "Spacewalk/EarthClouds"
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv);
                 float baseAlpha = (float)tex.a;
 
-                // Seamless 2-octave 3D wispy detail to eliminate close-up texel blockiness in LEO
-                float3 p = normalize(IN.posOS) * (float)_DetailScale;
-                float n1 = Noise3D(p);
-                float n2 = Noise3D(p * 2.15 + float3(7.3, -4.1, 11.7));
-                float fbm = n1 * 0.65 + n2 * 0.35;
-
-                // Softly feather cloud edges while preserving solid storm cores
-                float edgeMask = smoothstep(0.02, 0.38, baseAlpha) * smoothstep(0.96, 0.45, baseAlpha);
-                float fine = SAMPLE_TEXTURE2D(_BaseMap, sampler_LinearRepeat, IN.uv * 41.0).a;
-                float smoothAlpha = saturate(baseAlpha + (fine - 0.28) * 0.5 * edgeMask + (fbm - 0.5) * (float)_DetailStrength * edgeMask);
-                // Gentle contrast curve for silky photographic cloud wisps
-                smoothAlpha = smoothstep(0.01, 0.79, smoothAlpha);
+                // Reuse mip-filtered weather detail instead of two octaves of 3D noise.
+                float edgeMask = smoothstep(.005,.20,baseAlpha) * (1 - .6*smoothstep(.55,1,baseAlpha));
+                float2 detailUV = IN.uv * float2(2,1) * round(_DetailScale);
+                float fine = SAMPLE_TEXTURE2D(_DetailMap, sampler_DetailMap, detailUV).g;
+                float wisps = SAMPLE_TEXTURE2D(_DetailMap, sampler_DetailMap, detailUV * 3.0).g;
+                fine = (fine - .5) + .47 * (wisps - .5);
+                float smoothAlpha = saturate(baseAlpha + fine * _DetailStrength * 3.5 * edgeMask);
+                smoothAlpha = smoothstep(.015, .88, smoothAlpha);
 
                 half3 N = normalize(IN.normalWS);
                 half3 V = normalize(IN.viewDirWS);
@@ -146,17 +114,24 @@ Shader "Spacewalk/EarthClouds"
                 float dayMask = smoothstep(-0.14, 0.32, ndotl);
                 half lit = max(_Ambient, (half)(dayMask * 0.93));
 
-                // Subtle cloud relief / self-shadowing from sun direction
-                float2 sunStep = float2(0.00045, 0.00028);
-                float shadowSample = (float)SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv + sunStep).a;
-                float relief = saturate((baseAlpha - shadowSample) * 1.6);
-                float selfShadow = 1.0 - saturate(shadowSample - baseAlpha) * (float)_SelfShadowStrength * dayMask;
+                // Project the sunlight and viewing rays through the 8 km cloud deck.
+                float3 east = normalize(IN.eastWS);
+                float3 north = cross(east, N);
+                float2 texelAngle = float2(1 / (TWO_PI * max(.08,abs(cos(PI*(IN.uv.y-.5))))), 1 / PI);
+                float2 sunSlope = float2(dot(east,L), dot(north,L)) / max(.15,ndotl);
+                float2 viewSlope = float2(dot(east,V), dot(north,V)) / max(.15,dot(N,V));
+                float2 shadowUV = IN.uv + (sunSlope - viewSlope) * texelAngle * (8.0 / 6371.0);
+                float projected = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, shadowUV).a;
+                float neighbour = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap,
+                    IN.uv + sunSlope * texelAngle * (5.0 / 6371.0)).a;
+                float relief = saturate((baseAlpha - neighbour) * 2.5);
+                float selfShadow = 1 - saturate((neighbour - baseAlpha)*5) * _SelfShadowStrength * dayMask;
 
                 float ndotv = saturate(dot((float3)N, (float3)V));
                 float invNdotV = max(1.0 - ndotv, 1e-4);
                 float limb = pow(invNdotV, 2.5);
                 float tightLimb = pow(invNdotV, 4.8);
-                float sunset = smoothstep(-0.14, 0.04, ndotl) * smoothstep(0.22, 0.02, ndotl);
+                float sunset = smoothstep(-0.14, 0.04, ndotl) * (1 - smoothstep(.02,.22,ndotl));
 
                 // Crisp white sunlit tops, cool atmospheric shadow tones, seamless blue-white horizon blend
                 half3 shadowTint = lerp(half3(0.76, 0.85, 0.96), _BaseColor.rgb, (half)selfShadow);
@@ -164,7 +139,7 @@ Shader "Spacewalk/EarthClouds"
                 tint = lerp(tint, _HorizonTint.rgb, (half)(limb * 0.58));
                 tint = lerp(tint, half3(1.0, 0.72, 0.52), (half)(sunset * 0.34));
 
-                half3 col = tint * sunCol * lit;
+                half3 col = tint * sunCol * lit * selfShadow * (.76h + .24h * smoothAlpha + .22h * fine);
                 // Add bright cyan-white Rayleigh limb haze so clouds melt seamlessly into the outer halo
                 col += _LimbGlowColor.rgb * sunCol * (half)(tightLimb * (float)_LimbHazeStrength * dayMask);
 
@@ -173,13 +148,24 @@ Shader "Spacewalk/EarthClouds"
                 half finalAlpha = (half)saturate(smoothAlpha * (float)_BaseColor.a * edgeSoften);
 
                 // Keep moonlit cloud structure visible while letting cities shine through.
-                half3 moonlight = half3(.24, .33, .47) * (.8h + .3h * relief);
+                half3 moonlight = half3(.44, .47, .54) * (.87h + .3h * relief + .45h * fine);
+                // Clouds start 115 degrees from the ground map. Sample a
+                // blurred footprint of the city beneath the moving cloud deck.
+                float2 groundUV = IN.uv - float2(115.0/360.0 + _SpacewalkCloudDrift, 0);
+                half3 ground = SAMPLE_TEXTURE2D_LOD(_NightMap, sampler_NightMap, groundUV, 3).rgb;
+                #if !defined(UNITY_COLORSPACE_GAMMA)
+                    ground = LinearToSRGB(ground);
+                #endif
+                half reflected = max(0.h, ground.r - ground.b * .52h - .01h);
+                moonlight += half3(1,.52,.21) * reflected * 1.3h;
                 #if !defined(UNITY_COLORSPACE_GAMMA)
                     moonlight = SRGBToLinear(moonlight);
                 #endif
                 col += moonlight * (1 - dayMask);
-                finalAlpha *= lerp(.62h, 1.h, dayMask);
-                return half4(col, finalAlpha);
+                finalAlpha *= lerp(.63h, 1.h, dayMask);
+                // Premultiply to darken the ground without another draw.
+                half shadow = projected * dayMask * edgeSoften * .32h;
+                return half4(col * finalAlpha, finalAlpha + shadow * (1 - finalAlpha));
             }
             ENDHLSL
         }

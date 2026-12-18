@@ -14,7 +14,7 @@ Shader "Spacewalk/EarthAtmosphereRim"
     }
     SubShader
     {
-        Tags { "RenderType"="Transparent" "Queue"="Transparent+10" "RenderPipeline"="UniversalPipeline" }
+        Tags { "RenderType"="Transparent" "Queue"="Transparent-20" "RenderPipeline"="UniversalPipeline" }
         Pass
         {
             Name "AtmosphereHaloForward"
@@ -103,9 +103,9 @@ Shader "Spacewalk/EarthAtmosphereRim"
 
                 // Two-layer exponential Rayleigh optical depth (dense cyan-white horizon + smooth royal blue upper scatter)
                 float innerBand = exp(-h * (float)_InnerFalloff);
-                float outerBand = exp(-h * (float)_OuterFalloff);
+                float outerBand = exp(-h * (float)_OuterFalloff * .78);
                 // Smoothly vanish before outer mesh boundary so there is never a hard silhouette edge
-                float outerFade = smoothstep(1.0, 0.45, h) * limbOnlyMask;
+                float outerFade = (1 - smoothstep(.60, 1.0, h)) * limbOnlyMask;
 
                 // Sun illumination at the limb's closest-approach normal
                 float3 limbPos = ro + rd * max(tClosest, 0.0);
@@ -115,7 +115,7 @@ Shader "Spacewalk/EarthAtmosphereRim"
                 float ndotl = dot(Nlimb, L);
 
                 float dayMask = smoothstep(-0.30, 0.24, ndotl);
-                float twilight = smoothstep(-0.26, -0.03, ndotl) * smoothstep(0.18, -0.02, ndotl);
+                float twilight = smoothstep(-0.26, -0.03, ndotl) * (1 - smoothstep(-.02, .18, ndotl));
 
                 // Subtle Mie forward-scattering boost when looking toward the sun
                 float sunAlign = saturate(dot(rd, L));
@@ -127,14 +127,29 @@ Shader "Spacewalk/EarthAtmosphereRim"
                 half3 scatterCol =
                     _OuterColor.rgb * (half)(outerBand * (float)_OuterIntensity) +
                     _InnerColor.rgb * (half)(innerBand * (float)_InnerIntensity) +
-                    _TwilightColor.rgb * (half)(twilight * innerBand * 0.40);
+                    _TwilightColor.rgb * (half)(twilight * innerBand * 1.8);
 
-                half3 finalCol = scatterCol * sunCol * (half)(outerFade * dayMask * mieBoost * (float)_Intensity * 0.55);
-                half3 airglow = half3(.035, .14, .28);
+                half3 finalCol = scatterCol * sunCol * (half)(outerFade * dayMask * mieBoost * (float)_Intensity * 0.78);
+                half3 airglow = half3(.055, .27, .52);
                 #if !defined(UNITY_COLORSPACE_GAMMA)
                     airglow = SRGBToLinear(airglow);
                 #endif
-                finalCol += airglow * (half)(innerBand * outerFade * (1 - dayMask));
+                finalCol += airglow * (half)(outerBand * outerFade * (1 - dayMask));
+                // Looking into sunrise, a tangent ray crosses a much longer
+                // sunlit column than a ray pointed down at the night side.
+                float forward = pow(sunAlign, 7);
+                float sunrise = forward * exp2(-52 * ndotl * ndotl);
+                float core = exp2(-5.3 * h * h);
+                // Feather the upper airglow into space. Warm light follows the
+                // sun-facing twilight arc instead of outlining the entire planet.
+                float altitude = h - .66;
+                float veil = exp2(-15 * altitude * altitude);
+                half3 band = lerp(half3(.016,.047,.068), half3(.16,.085,.045), twilight * sunAlign);
+                #if !defined(UNITY_COLORSPACE_GAMMA)
+                    band = SRGBToLinear(band);
+                #endif
+                finalCol += (half3(1.7,1.93,2.4) * core * sunrise
+                    + band * veil * (1 - dayMask)) * (outerFade * _Intensity);
                 return half4(finalCol, 1.0);
             }
             ENDHLSL

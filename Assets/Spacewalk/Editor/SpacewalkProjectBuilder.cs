@@ -93,7 +93,10 @@ namespace Spacewalk.Editor
         private const float EarthRadius = 6371000f;
         private const float OrbitAltitude = 408000f;
         private const float AtmosphereHeight = 100000f;
-        private const float LobbyPitch = 55f;
+        // Aim the Cupola at the limb independently of the latitude beneath the ISS.
+        private const float LobbyPitch = 23f;
+        private const float LobbyRoll = 6f;
+        private const float EarthPitch = 54f;
 
         private const string HighResSpherePath = "Assets/Spacewalk/Models/HighResEarthSphere.asset";
         private const string ParabolicDishMeshPath = "Assets/Spacewalk/Models/ParabolicDishMesh.asset";
@@ -201,11 +204,11 @@ namespace Spacewalk.Editor
 
         private static void ConfigureTextures()
         {
-            ConfigureTex(TexDir, "T_Earth_NASA_Day.jpg", 8192, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
-            ConfigureTex(TexDir, "T_Earth_NASA_Spec.jpg", 8192, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
             ConfigureTex(TexDir, "T_Earth_NASA_Normal.jpg", 8192, FilterMode.Trilinear, TextureWrapMode.Repeat, false, true);
+            ConfigureTex(TexDir, "T_Earth_NASA_Spec.jpg", 8192, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
+            ConfigureTex(TexDir, "T_Earth_NASA_Day.jpg", 16384, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
             ConfigureTex(TexDir, "T_Earth_NASA_Clouds.png", 8192, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
-            ConfigureTex(TexDir, "T_Earth_NASA_Night.jpg", 8192, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
+            ConfigureTex(TexDir, "T_Earth_NASA_Night.jpg", 16384, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
             ConfigureTex(TexDir, "T_Space_Skybox.jpg", 8192, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
             ConfigureTex(TexDir, "T_Moon_Albedo.jpg", 4096, FilterMode.Trilinear, TextureWrapMode.Repeat, false, false);
 
@@ -246,7 +249,8 @@ namespace Spacewalk.Editor
             {
                 importer.wrapModeU = TextureWrapMode.Repeat;
                 importer.wrapModeV = TextureWrapMode.Clamp;
-                importer.anisoLevel = 16;
+                importer.anisoLevel = 4;
+                importer.sRGBTexture = !isNormalMap && !fileName.EndsWith("_Spec.jpg");
                 importer.textureCompression = TextureImporterCompression.CompressedHQ;
                 importer.compressionQuality = 100;
             }
@@ -453,7 +457,6 @@ namespace Spacewalk.Editor
                 mat.SetColor("_SunColor", new Color(1.0f, 0.96f, 0.88f, 1f));
                 mat.SetFloat("_SunSize", 1.05f);
                 mat.SetFloat("_SunIntensity", 1.35f);
-                mat.SetFloat("_SunSpikeStrength", 0.45f);
                 mat.SetVector("_MoonDirection", new Vector4(-0.32f, 0.30f, 0.90f, 0f));
                 mat.SetFloat("_MoonSize", 2.1f);
                 mat.SetFloat("_MoonBrightness", 1.35f);
@@ -462,26 +465,27 @@ namespace Spacewalk.Editor
 
             m.earthSurface = CreateOrUpdateMat("M_Earth_Surface", "Spacewalk/EarthRealistic", mat =>
             {
+                mat.SetTexture("_DetailMap", LoadTex("T_OrbitalDetail.png"));
                 Texture2D nasaDay = LoadTex("T_Earth_NASA_Day.jpg") ?? LoadTex("T_Earth_Albedo.jpg");
                 mat.SetTexture("_BaseMap", nasaDay);
-                mat.SetTexture("_SpecMap", LoadTex("T_Earth_NASA_Spec.jpg"));
-                mat.SetTexture("_BumpMap", LoadTex("T_Earth_NASA_Normal.jpg"));
-                mat.SetFloat("_BumpScale", 0.42f);
+                mat.SetTexture("_NormalMap", LoadTex("T_Earth_NASA_Normal.jpg"));
+                mat.SetTexture("_WaterMap", LoadTex("T_Earth_NASA_Spec.jpg"));
                 mat.SetTexture("_NightMap", LoadTex("T_Earth_NASA_Night.jpg"));
+                mat.SetFloat("_Relief", 3.4f);
+                mat.SetFloat("_Glint", .85f);
                 mat.SetFloat("_NightStrength", 1.65f);
                 mat.SetColor("_HorizonColor", new Color(0.28f, 0.64f, 1.0f, 1f));
                 mat.SetColor("_LimbRimColor", new Color(0.74f, 0.92f, 1.0f, 1f));
                 mat.SetColor("_OceanTint", new Color(0.98f, 1.02f, 1.08f, 1f));
-                mat.SetFloat("_SpecPower", 44f);
-                mat.SetFloat("_SpecStrength", 0.58f);
                 mat.SetFloat("_HazeStrength", 0.92f);
-                mat.SetFloat("_HazePower", 2.35f);
                 mat.SetFloat("_LimbRimStrength", 0.85f);
                 mat.SetFloat("_NightAmbient", 0.010f);
             });
 
             m.earthClouds = CreateOrUpdateMat("M_Earth_Clouds", "Spacewalk/EarthClouds", mat =>
             {
+                mat.SetTexture("_DetailMap", LoadTex("T_OrbitalDetail.png"));
+                mat.SetTexture("_NightMap", LoadTex("T_Earth_NASA_Night.jpg"));
                 Texture2D nasaClouds = LoadTex("T_Earth_NASA_Clouds.png") ?? LoadTex("T_Earth_Clouds.jpg");
                 mat.SetTexture("_BaseMap", nasaClouds);
                 mat.SetColor("_BaseColor", new Color(0.99f, 0.995f, 1.0f, 0.94f));
@@ -642,7 +646,7 @@ namespace Spacewalk.Editor
             sun.color = new Color(1.0f, 0.985f, 0.955f);
             sun.intensity = 1.45f;
             sun.shadows = LightShadows.Soft;
-            sunGo.transform.rotation = Quaternion.Euler(34f, -38f, 0f);
+            sunGo.transform.rotation = Quaternion.Euler(-24f, 153f, 0f);
 
             GameObject earthBounceGo = new GameObject("Earthshine_FillLight");
             Light earthFill = earthBounceGo.AddComponent<Light>();
@@ -655,12 +659,13 @@ namespace Spacewalk.Editor
             // 2. Photorealistic 3-Layer NASA Earth below the ISS
             GameObject earthRoot = new GameObject("Earth_NASA_WorldSphere");
             earthRoot.transform.position = Vector3.down * (EarthRadius + OrbitAltitude);
-            earthRoot.transform.rotation = Quaternion.AngleAxis(LobbyPitch, Vector3.right) * Quaternion.Euler(0f, 102f, 0f);
+            earthRoot.transform.rotation = Quaternion.AngleAxis(EarthPitch, Vector3.right) * Quaternion.Euler(0f, 102f, 0f);
 
             CreateSmoothSphere("Earth_Surface", earthRoot.transform, smoothSphere, 2f * EarthRadius, mats.earthSurface);
             GameObject earthClouds = CreateSmoothSphere("Earth_Clouds", earthRoot.transform, smoothSphere, 2f * (EarthRadius + 8000f), mats.earthClouds);
-            earthClouds.transform.localRotation = Quaternion.Euler(0f, 120f, 0f);
+            earthClouds.transform.localRotation = Quaternion.Euler(0f, 115f, 0f);
             CreateSmoothSphere("Earth_AtmosphereHalo", earthRoot.transform, smoothSphere, 2f * (EarthRadius + AtmosphereHeight), mats.earthRim);
+            CreatePolarAurora(earthRoot.transform);
 
             // 3. Real NASA International Space Station (ISS_stationary.glb)
             GameObject issInstance = (GameObject)PrefabUtility.InstantiatePrefab(issPrefab);
@@ -1092,7 +1097,7 @@ namespace Spacewalk.Editor
             });
 
             var room = new GameObject("CupolaPanoramaLobby");
-            room.transform.SetPositionAndRotation(Vector3.down * 80f, Quaternion.Euler(LobbyPitch, 0, 0));
+            room.transform.SetPositionAndRotation(Vector3.down * 80f, Quaternion.Euler(LobbyPitch, 0, LobbyRoll));
             var shell = CreateSmoothSphere("CupolaPanoramaSphere", room.transform, sphere, 6.4f, material);
             // The shared Earth sphere puts UV (0.5, 0.5) on +X. Face the porthole forward.
             shell.transform.localRotation = Quaternion.Euler(0, -90, 0);
@@ -1111,8 +1116,9 @@ namespace Spacewalk.Editor
             {
                 var mount = new GameObject(name).transform;
                 mount.SetParent(room.transform, false);
-                mount.localPosition = new Vector3(side * 1.32f, 0.02f, 1.63f);
-                mount.localRotation = Quaternion.Euler(0, side * 44f, 0);
+                // Keep the windows clear while preserving the panels' reading distance.
+                mount.localRotation = Quaternion.Euler(0, side * 72f, 0);
+                mount.localPosition = mount.localRotation * new Vector3(0f, 0.02f, 2.1f);
                 return mount;
             }
         }
@@ -1489,6 +1495,64 @@ namespace Spacewalk.Editor
                     r.sharedMaterial = mats.astroBody;
                 }
             }
+        }
+
+        // Bake both tilted polar ovals into a single two-sided ribbon draw.
+        internal static void CreatePolarAurora(Transform parent)
+        {
+            const string path = "Assets/Spacewalk/Models/PolarAurora.asset";
+            const int segments = 1024;
+            var vertices = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var indices = new List<int>();
+            var tilt = Quaternion.Euler(9f, 0f, -3f);
+            for (int band = 0; band < 4; band++)
+            {
+                float pole = band < 2 ? 1f : -1f;
+                bool upper = (band % 2) != 0;
+                for (int i = 0; i <= segments; i++)
+                {
+                    float angle = 2f * Mathf.PI * i / segments;
+                    float a = angle + band * 1.37f;
+                    float latitude = 66f + 3f * (band % 2) + 1.8f * Mathf.Sin(3*a)
+                        + .8f * Mathf.Sin(11*a) + .38f * Mathf.Sin(29*a) + .14f * Mathf.Sin(71*a);
+                    Vector3 direction = tilt * Quaternion.AngleAxis(angle * Mathf.Rad2Deg, Vector3.up)
+                        * Quaternion.AngleAxis(pole * latitude, Vector3.forward) * Vector3.right;
+                    int j = vertices.Count;
+                    // Separate the two curtains above the 100 km scattering shell.
+                    // Vary both edges continuously around each magnetic oval.
+                    float baseHeight = (upper ? 168000f : 121000f)
+                        + (upper ? 18000f : 13000f) * Mathf.Sin(5*a + .6f * Mathf.Sin(13*a));
+                    float topHeight = (upper ? 298000f : 235000f)
+                        + (upper ? 33000f : 25000f) * Mathf.Sin(9*a);
+                    vertices.Add(direction * (EarthRadius + baseHeight));
+                    vertices.Add(direction * (EarthRadius + topHeight));
+                    uv.Add(new Vector2(a, 0));
+                    uv.Add(new Vector2(a, 1));
+                    if (i < segments) indices.AddRange(new[] { j, j+1, j+2, j+2, j+1, j+3 });
+                }
+            }
+
+            Mesh mesh = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+            if (mesh == null)
+            {
+                mesh = new Mesh { name = "PolarAurora" };
+                AssetDatabase.CreateAsset(mesh, path);
+            }
+            mesh.Clear();
+            mesh.SetVertices(vertices);
+            mesh.SetUVs(0, uv);
+            mesh.SetTriangles(indices, 0);
+            mesh.bounds = new Bounds(Vector3.zero, Vector3.one * (2f * (EarthRadius + 335000f)));
+            EditorUtility.SetDirty(mesh);
+            var material = CreateOrUpdateMat("M_PolarAurora", "Spacewalk/PolarAurora", null);
+            var curtain = new GameObject("Earth_PolarAurora");
+            curtain.transform.SetParent(parent, false);
+            curtain.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var renderer = curtain.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = material;
+            renderer.shadowCastingMode = ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
         }
 
         private static GameObject CreateSmoothSphere(string name, Transform parent, Mesh mesh, float diameter, Material mat)

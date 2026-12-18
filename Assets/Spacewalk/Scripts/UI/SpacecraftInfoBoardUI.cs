@@ -209,7 +209,7 @@ namespace Spacewalk
             var rt = canvasGo.GetComponent<RectTransform>();
             rt.sizeDelta = new Vector2(PanelWidth, PanelHeight);
 
-            GameObject windowGo = CreateRoundedPanel(canvasGo.transform, "InfoWindow", Vector2.zero, new Vector2(PanelWidth, PanelHeight), PixelFontFactory.OculusPanelBg);
+            GameObject windowGo = CreateRoundedPanel(canvasGo.transform, "InfoWindow", Vector2.zero, new Vector2(PanelWidth, PanelHeight), PixelFontFactory.LobbyPanelBg);
 
             // Header bar
             CreateLabel(windowGo.transform, "HeaderTitle", SpacewalkLocalization.T("ISS Crew Console", "ISS-miehistökonsoli"),

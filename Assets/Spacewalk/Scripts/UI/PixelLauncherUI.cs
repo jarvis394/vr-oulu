@@ -42,8 +42,7 @@ namespace Spacewalk
         // Solo role buttons
         private readonly Dictionary<EVARole, VRGazeButton> soloRoleButtons = new Dictionary<EVARole, VRGazeButton>();
 
-        // Top-of-lobby orbital time speed buttons (1x / 4x / 16x)
-        private readonly Dictionary<int, VRGazeButton> orbitSpeedButtons = new Dictionary<int, VRGazeButton>();
+        private OrbitControls orbitControls;
 
         // Multiplayer menu widgets
         private PixelLabel mpMenuSelfNameLabel;
@@ -107,7 +106,6 @@ namespace Spacewalk
                 rootCanvas = null;
             }
             soloRoleButtons.Clear();
-            orbitSpeedButtons.Clear();
             roomRoleButtons.Clear();
             roomRoleSubLabels.Clear();
             lastLobbySignature = "";
@@ -119,7 +117,6 @@ namespace Spacewalk
             {
                 SwitchViewImmediate(prevView);
                 RefreshRoleHighlights();
-                RefreshOrbitSpeedHighlights();
                 if (prevView == LobbyView.MultiplayerList) RefreshDiscoveredLobbies(true);
                 else if (prevView == LobbyView.MultiplayerRoom) UpdateMultiplayerRoomUI();
             }
@@ -129,6 +126,7 @@ namespace Spacewalk
         {
             if (gameManager == null || rootCanvas == null || !rootCanvas.gameObject.activeSelf) return;
 
+            orbitControls.Tick(Time.unscaledDeltaTime);
             if (currentView == LobbyView.MultiplayerList)
             {
                 hostRefreshTimer += Time.deltaTime;
@@ -150,7 +148,7 @@ namespace Spacewalk
             if (rootCanvas != null) rootCanvas.gameObject.SetActive(true);
             SwitchViewImmediate(LobbyView.Main);
             RefreshRoleHighlights();
-            RefreshOrbitSpeedHighlights();
+            orbitControls.Sync();
         }
 
         public void ShowCountdown(float secondsRemaining)
@@ -401,8 +399,8 @@ namespace Spacewalk
 
             // VR buttons are selected via gaze dwell (and Cardboard trigger on device), never via mouse clicks.
 
-            // Translucent Oculus glass window container
-            GameObject windowGo = CreateRoundedPanel(canvasGo.transform, "OculusWindow", Vector2.zero, new Vector2(PanelWidth, PanelHeight), PixelFontFactory.OculusPanelBg);
+            // Opaque backing keeps the bright horizon out of the controls.
+            GameObject windowGo = CreateRoundedPanel(canvasGo.transform, "OculusWindow", Vector2.zero, new Vector2(PanelWidth, PanelHeight), PixelFontFactory.LobbyPanelBg);
             panelFadeGroup = windowGo.AddComponent<CanvasGroup>();
             panelFadeGroup.alpha = 1f;
 
@@ -419,61 +417,23 @@ namespace Spacewalk
 
         private void BuildOrbitTimeBar(Transform parent)
         {
-            const float barW = 684f;
-            const float barH = 68f;
-            Vector2 barPos = new Vector2(0f, PanelHeight * 0.5f + barH * 0.5f + 14f);
-            GameObject barGo = CreateRoundedPanel(parent, "OrbitTimeBar", barPos, new Vector2(barW, barH), PixelFontFactory.OculusPanelBg);
+            const float barH = 104f;
+            Vector2 barPos = new Vector2(0f, PanelHeight * .5f + barH * .5f + 16f);
+            var bar = CreateRoundedPanel(parent, "OrbitTimeBar", barPos,
+                new Vector2(892f, barH), PixelFontFactory.LobbyPanelBg).transform;
 
-            CreateLabel(barGo.transform, "OrbitLabel",
-                SpacewalkLocalization.T("Orbit", "Kiertorata"),
-                new Vector2(22f, 0f), new Vector2(138f, barH), 22, PixelFontFactory.OculusTextSubtle, TextAnchor.MiddleLeft, true);
+            CreateLabel(bar, "OrbitLabel", SpacewalkLocalization.T("Orbit speed", "Kiertonopeus"),
+                new Vector2(30f, -10f), new Vector2(174f, 29f), 21, PixelFontFactory.OculusTextSubtle, TextAnchor.MiddleLeft, true);
+            var speedLabel = CreateLabel(bar, "OrbitSpeed", "",
+                new Vector2(28f, -34f), new Vector2(228f, 60f), 36, new Color(.45f, .84f, 1f), TextAnchor.MiddleLeft, true);
 
-            int[] speeds = { 1, 4, 16 };
-            float x = 166f;
-            const float speedBtnW = 94f;
-            const float btnH = 48f;
-            const float btnY = -10f;
-            const float gap = 12f;
-
-            foreach (int speed in speeds)
+            orbitControls = new OrbitControls(gameManager, speedLabel, (index, name, label, click) =>
             {
-                int capturedSpeed = speed;
-                VRGazeButton btn = CreateLanguagePillButton(
-                    barGo.transform,
-                    $"Btn_OrbitSpeed_{speed}x",
-                    $"{speed}x",
-                    new Vector2(x, btnY),
-                    new Vector2(speedBtnW, btnH),
-                    () =>
-                    {
-                        gameManager?.SetOrbitalTimeScale(capturedSpeed);
-                        RefreshOrbitSpeedHighlights();
-                    });
-                orbitSpeedButtons[speed] = btn;
-                x += speedBtnW + gap;
-            }
-
-            CreateLanguagePillButton(
-                barGo.transform,
-                "Btn_OrbitSkip12h",
-                SpacewalkLocalization.T("Skip 12h", "Ohita 12h"),
-                new Vector2(x + 8f, btnY),
-                new Vector2(174f, btnH),
-                () =>
-                {
-                    gameManager?.SkipOrbitalTimeHours(12f);
-                });
-
-            RefreshOrbitSpeedHighlights();
-        }
-
-        private void RefreshOrbitSpeedHighlights()
-        {
-            int activeSpeed = gameManager != null ? Mathf.RoundToInt(gameManager.OrbitalTimeScale) : 1;
-            foreach (var kv in orbitSpeedButtons)
-            {
-                kv.Value?.SetSelected(kv.Key == activeSpeed);
-            }
+                bool skip = index == 3;
+                return CreateOrbitButton(bar, name, label,
+                    new Vector2(skip ? 682f : 266f + index * 132f, -19f),
+                    new Vector2(skip ? 188f : 116f, 66f), click);
+            });
         }
 
         private void BuildMainPanel(Transform parent)
@@ -1078,7 +1038,7 @@ namespace Spacewalk
             return gazeBtn;
         }
 
-        private static VRGazeButton CreateLanguagePillButton(
+        private static VRGazeButton CreateOrbitButton(
             Transform parent,
             string name,
             string label,

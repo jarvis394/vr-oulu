@@ -40,6 +40,7 @@ namespace Spacewalk
 
         // Oculus / Meta Quest Horizon OS palette
         public static readonly Color OculusPanelBg      = new Color(0.065f, 0.095f, 0.130f, 0.85f); // #111821 85% opaque dark slate glass
+        public static readonly Color LobbyPanelBg = new Color(OculusPanelBg.r, OculusPanelBg.g, OculusPanelBg.b, 1f);
         public static readonly Color OculusTileIdle     = new Color(0.184f, 0.227f, 0.267f, 0.94f); // #2F3A44 soft slate tile
         public static readonly Color OculusTileHover    = new Color(0.325f, 0.376f, 0.424f, 0.97f); // #53606C frosted hover (like Quest Link)
         public static readonly Color OculusTileActive   = new Color(0.106f, 0.455f, 0.894f, 1.00f); // #1B74E4 crisp Oculus blue
