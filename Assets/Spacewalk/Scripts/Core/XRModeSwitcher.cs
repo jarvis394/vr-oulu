@@ -171,8 +171,108 @@ namespace Spacewalk
                 if (hz > maxHz) maxHz = hz;
             }
 
+#if UNITY_ANDROID && !UNITY_EDITOR
+            float androidMaxHz = RequestHighestAndroidDisplayMode();
+            if (androidMaxHz > maxHz) maxHz = androidMaxHz;
+            // On Android, SurfaceFlinger paces to the display's active refresh rate,
+            // so if the OS didn't report a >60Hz mode via Screen.resolutions, don't cap at 60.
+            int targetFps = androidMaxHz > 1f
+                ? Mathf.RoundToInt(androidMaxHz)
+                : Mathf.Max(120, Mathf.RoundToInt((float)maxHz));
+            Application.targetFrameRate = targetFps;
+#else
             Application.targetFrameRate = Mathf.Clamp(Mathf.RoundToInt((float)maxHz), 60, 120);
+#endif
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        private static float RequestHighestAndroidDisplayMode()
+        {
+            try
+            {
+                using (var unityPlayer = new AndroidJavaClass("com.unity3d.player.UnityPlayer"))
+                using (var activity = unityPlayer.GetStatic<AndroidJavaObject>("currentActivity"))
+                {
+                    if (activity == null) return 0f;
+
+                    AndroidJavaObject display = null;
+                    using (var wm = activity.Call<AndroidJavaObject>("getWindowManager"))
+                    {
+                        if (wm != null) display = wm.Call<AndroidJavaObject>("getDefaultDisplay");
+                    }
+                    if (display == null) return 0f;
+
+                    float bestHz = 0f;
+                    int bestModeId = -1;
+                    using (display)
+                    {
+                        int curW = 0;
+                        int curH = 0;
+                        using (var curMode = display.Call<AndroidJavaObject>("getMode"))
+                        {
+                            if (curMode != null)
+                            {
+                                curW = curMode.Call<int>("getPhysicalWidth");
+                                curH = curMode.Call<int>("getPhysicalHeight");
+                                bestHz = curMode.Call<float>("getRefreshRate");
+                                bestModeId = curMode.Call<int>("getModeId");
+                            }
+                        }
+
+                        var modes = display.Call<AndroidJavaObject[]>("getSupportedModes");
+                        if (modes != null)
+                        {
+                            for (int i = 0; i < modes.Length; i++)
+                            {
+                                using (var m = modes[i])
+                                {
+                                    if (m == null) continue;
+                                    int w = m.Call<int>("getPhysicalWidth");
+                                    int h = m.Call<int>("getPhysicalHeight");
+                                    float hz = m.Call<float>("getRefreshRate");
+                                    if ((curW == 0 || (w == curW && h == curH)) && hz > bestHz + 0.5f)
+                                    {
+                                        bestHz = hz;
+                                        bestModeId = m.Call<int>("getModeId");
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (bestModeId >= 0 && bestHz > 0f)
+                    {
+                        int capturedModeId = bestModeId;
+                        float capturedHz = bestHz;
+                        activity.Call("runOnUiThread", new AndroidJavaRunnable(() =>
+                        {
+                            try
+                            {
+                                using (var act = new AndroidJavaClass("com.unity3d.player.UnityPlayer").GetStatic<AndroidJavaObject>("currentActivity"))
+                                using (var window = act?.Call<AndroidJavaObject>("getWindow"))
+                                using (var lp = window?.Call<AndroidJavaObject>("getAttributes"))
+                                {
+                                    if (lp != null)
+                                    {
+                                        lp.Set("preferredDisplayModeId", capturedModeId);
+                                        lp.Set("preferredRefreshRate", capturedHz);
+                                        window.Call("setAttributes", lp);
+                                    }
+                                }
+                            }
+                            catch (Exception) { }
+                        }));
+                    }
+
+                    return bestHz;
+                }
+            }
+            catch (Exception)
+            {
+                return 0f;
+            }
+        }
+#endif
 
 #if !UNITY_EDITOR
         private IEnumerator EnsureCardboardVrActiveRoutine()
